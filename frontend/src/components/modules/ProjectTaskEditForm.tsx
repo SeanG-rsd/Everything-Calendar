@@ -1,12 +1,13 @@
 import type { Entry } from '@/api/types';
-import { formatDateDisplay, formatDateOnly, parseDateOnly } from '@/lib/date';
+import { formatDateDisplay } from '@/lib/date';
 import { taskDueDate } from '@/lib/tasks';
 import { taskDescription } from '@/lib/projects';
-import type { ModuleAccentKey } from '@/theme/colors';
-import DateTimePicker, { type DateTimePickerEvent } from '@react-native-community/datetimepicker';
+import { colors, type ModuleAccentKey } from '@/theme/colors';
+import Ionicons from '@expo/vector-icons/Ionicons';
 import { useState } from 'react';
-import { Platform, Pressable, Text, View } from 'react-native';
+import { Pressable, Text, View } from 'react-native';
 import { Button } from '../ui/Button';
+import { DueDatePicker } from '../ui/DueDatePicker';
 import { ErrorBanner } from '../ui/ErrorBanner';
 import { TextField } from '../ui/TextField';
 
@@ -38,38 +39,29 @@ export function ProjectTaskEditForm({ entry, onSubmit, onCancel, submitError, ac
     }
   }
 
-  function handlePickerChange(event: DateTimePickerEvent, selected?: Date) {
-    if (Platform.OS === 'android') setPickerOpen(false);
-    if (event.type === 'set' && selected) setDueDate(formatDateOnly(selected));
-  }
-
   return (
     <View className="gap-4">
       <ErrorBanner message={submitError} />
 
       <View className="gap-2">
         <Text className="text-sm font-medium text-ink-muted">Due date</Text>
-        <View className="flex-row gap-2">
-          <Pressable
-            onPress={() => setPickerOpen(true)}
-            className="flex-1 rounded-md border border-border bg-surface px-3 py-2">
-            <Text className="text-sm text-ink">{dueDate ? formatDateDisplay(dueDate) : 'No due date'}</Text>
-          </Pressable>
-          {dueDate && (
-            <Button variant="secondary" onPress={() => setDueDate(null)}>
-              Clear
-            </Button>
-          )}
-        </View>
-        {pickerOpen && (
-          <DateTimePicker
-            value={dueDate ? parseDateOnly(dueDate) : new Date()}
-            mode="date"
-            display={Platform.OS === 'ios' ? 'inline' : 'default'}
-            onChange={handlePickerChange}
-          />
-        )}
+        {/* Clearing lives in the picker's own "No Date" row, so there's no Clear button here. */}
+        <Pressable
+          onPress={() => setPickerOpen(true)}
+          className="flex-row items-center gap-2 rounded-md border border-border bg-surface px-3 py-2">
+          <Ionicons name="calendar-outline" size={16} color={colors.inkMuted} />
+          <Text className="text-sm text-ink">{dueDate ? formatDateDisplay(dueDate) : 'No due date'}</Text>
+        </Pressable>
       </View>
+
+      {pickerOpen && (
+        <DueDatePicker
+          value={dueDate}
+          onSelect={setDueDate}
+          onClose={() => setPickerOpen(false)}
+          accent={accent}
+        />
+      )}
 
       <TextField
         label="Description"

@@ -6,7 +6,6 @@ import { ErrorBanner } from '../ui/ErrorBanner';
 import { TextField } from '../ui/TextField';
 
 interface FundsAdjustmentFormProps {
-  mode: 'add' | 'subtract';
   onSubmit: (amount: number) => Promise<void>;
   onCancel: () => void;
   submitError?: string | null;
@@ -14,7 +13,6 @@ interface FundsAdjustmentFormProps {
 }
 
 export function FundsAdjustmentForm({
-  mode,
   onSubmit,
   onCancel,
   submitError,
@@ -40,7 +38,7 @@ export function FundsAdjustmentForm({
     <View className="gap-4">
       <ErrorBanner message={submitError} />
       <TextField
-        label={`Amount to ${mode} ($)`}
+        label="Amount to add ($)"
         value={amount}
         onChangeText={setAmount}
         keyboardType="numeric"
@@ -52,7 +50,7 @@ export function FundsAdjustmentForm({
           Cancel
         </Button>
         <Button accent={accent} onPress={handleSubmit} disabled={submitting || !valid}>
-          {mode === 'add' ? 'Add' : 'Subtract'}
+          Add
         </Button>
       </View>
     </View>

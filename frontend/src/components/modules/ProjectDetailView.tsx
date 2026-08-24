@@ -16,7 +16,7 @@ import {
   taskDescription,
   type ProjectStatus,
 } from '@/lib/projects';
-import { taskDueDate, taskTitle } from '@/lib/tasks';
+import { isTaskOverdue, taskDueDate, taskTitle } from '@/lib/tasks';
 import { useModulesContext } from '@/modules/ModulesContext';
 import { colors } from '@/theme/colors';
 import { getModuleAccentKey } from '@/theme/moduleAccent';
@@ -28,6 +28,8 @@ import { useEffect, useState } from 'react';
 import { Platform, Pressable, ScrollView, Text, View } from 'react-native';
 import { Button } from '../ui/Button';
 import { ConfirmDialog } from '../ui/ConfirmDialog';
+import { DueDateChip } from '../ui/DueDateChip';
+import { DueDatePicker } from '../ui/DueDatePicker';
 import { ErrorBanner } from '../ui/ErrorBanner';
 import { Modal } from '../ui/Modal';
 import { Spinner } from '../ui/Spinner';
@@ -72,6 +74,7 @@ export function ProjectDetailView({ projectId }: ProjectDetailViewProps) {
   const [editingTask, setEditingTask] = useState<Entry | null>(null);
   const [editTaskError, setEditTaskError] = useState<string | null>(null);
   const [deleteTaskTarget, setDeleteTaskTarget] = useState<Entry | null>(null);
+  const [dueDateTarget, setDueDateTarget] = useState<Entry | null>(null);
   const [startPickerOpen, setStartPickerOpen] = useState(false);
   const [endPickerOpen, setEndPickerOpen] = useState(false);
 
@@ -177,6 +180,16 @@ export function ProjectDetailView({ projectId }: ProjectDetailViewProps) {
       setEditingTask(null);
     } catch (err) {
       setEditTaskError((err as Error).message ?? 'Something went wrong.');
+    }
+  }
+
+  /** Straight from the row's date chip — there's no form around it to press Save on. */
+  async function handleSetDueDate(task: Entry, dueDate: string | null) {
+    setPageError(null);
+    try {
+      await update(task.id, { payload: { ...task.payload, dueDate } });
+    } catch (err) {
+      setPageError((err as Error).message ?? 'Something went wrong.');
     }
   }
 
@@ -341,26 +354,32 @@ export function ProjectDetailView({ projectId }: ProjectDetailViewProps) {
                           }`}>
                           {task.status === 'done' && <Text className="text-xs text-on-accent">✓</Text>}
                         </Pressable>
-                        <Pressable className="flex-1 gap-1" onPress={() => setEditingTask(task)}>
-                          <Text
-                            className={`text-sm ${
-                              task.status === 'done' ? 'text-ink-faint line-through' : 'text-ink'
-                            }`}>
-                            {taskTitle(task)}
-                          </Text>
-                          {(dueDate || desc !== '') && (
-                            <View className="gap-0.5">
-                              {dueDate && (
-                                <Text className="text-xs text-ink-faint">{formatDateDisplay(dueDate)}</Text>
-                              )}
-                              {desc !== '' && (
+                        {/* The date chip is its own target, so it sits beside the title's
+                            press area rather than nested inside it. */}
+                        <View className="flex-1 gap-1">
+                          <Pressable onPress={() => setEditingTask(task)}>
+                            <Text
+                              className={`text-sm ${
+                                task.status === 'done' ? 'text-ink-faint line-through' : 'text-ink'
+                              }`}>
+                              {taskTitle(task)}
+                            </Text>
+                          </Pressable>
+                          <View className="gap-1">
+                            <DueDateChip
+                              dueDate={dueDate}
+                              overdue={isTaskOverdue(task)}
+                              onPress={() => setDueDateTarget(task)}
+                            />
+                            {desc !== '' && (
+                              <Pressable onPress={() => setEditingTask(task)}>
                                 <Text className="text-xs text-ink-faint" numberOfLines={1}>
                                   {desc}
                                 </Text>
-                              )}
-                            </View>
-                          )}
-                        </Pressable>
+                              </Pressable>
+                            )}
+                          </View>
+                        </View>
                       </View>
                       <Pressable onPress={() => setDeleteTaskTarget(task)} hitSlop={8}>
                         <Text className="text-xs text-danger">Delete</Text>
@@ -420,6 +439,15 @@ export function ProjectDetailView({ projectId }: ProjectDetailViewProps) {
             accent={accentKey}
           />
         </Modal>
+      )}
+
+      {dueDateTarget && (
+        <DueDatePicker
+          value={taskDueDate(dueDateTarget)}
+          onSelect={(next) => handleSetDueDate(dueDateTarget, next)}
+          onClose={() => setDueDateTarget(null)}
+          accent={accentKey}
+        />
       )}
 
       {deleteTaskTarget && (

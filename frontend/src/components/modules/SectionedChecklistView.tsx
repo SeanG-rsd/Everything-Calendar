@@ -1,6 +1,5 @@
 import type { Entry } from '@/api/types';
 import { useEntries } from '@/hooks/useEntries';
-import { formatDateDisplay } from '@/lib/date';
 import { compareTasks, isTaskOverdue, taskDueDate, taskPriority, taskTitle, PRIORITY_LABELS } from '@/lib/tasks';
 import { useModulesContext } from '@/modules/ModulesContext';
 import { getModuleAccentKey } from '@/theme/moduleAccent';
@@ -10,6 +9,8 @@ import { useState } from 'react';
 import { Pressable, SectionList, Text, View } from 'react-native';
 import { Button } from '../ui/Button';
 import { ConfirmDialog } from '../ui/ConfirmDialog';
+import { DueDateChip } from '../ui/DueDateChip';
+import { DueDatePicker } from '../ui/DueDatePicker';
 import { ErrorBanner } from '../ui/ErrorBanner';
 import { Modal } from '../ui/Modal';
 import { Spinner } from '../ui/Spinner';
@@ -55,6 +56,7 @@ export function SectionedChecklistView({ moduleName }: SectionedChecklistViewPro
   const [deleteTaskTarget, setDeleteTaskTarget] = useState<Entry | null>(null);
   const [editingTask, setEditingTask] = useState<Entry | null>(null);
   const [editTaskError, setEditTaskError] = useState<string | null>(null);
+  const [dueDateTarget, setDueDateTarget] = useState<Entry | null>(null);
 
   if (modulesLoading) {
     return (
@@ -138,6 +140,16 @@ export function SectionedChecklistView({ moduleName }: SectionedChecklistViewPro
       setEditingTask(null);
     } catch (err) {
       setEditTaskError((err as Error).message ?? 'Something went wrong.');
+    }
+  }
+
+  /** Straight from the row's date chip — there's no form around it to press Save on. */
+  async function handleSetDueDate(task: Entry, dueDate: string | null) {
+    setPageError(null);
+    try {
+      await update(task.id, { payload: { ...task.payload, dueDate } });
+    } catch (err) {
+      setPageError((err as Error).message ?? 'Something went wrong.');
     }
   }
 
@@ -237,30 +249,32 @@ export function SectionedChecklistView({ moduleName }: SectionedChecklistViewPro
                     }`}>
                     {item.status === 'done' && <Text className="text-xs text-on-accent">✓</Text>}
                   </Pressable>
-                  <Pressable className="flex-1 gap-1" onPress={() => setEditingTask(item)}>
-                    <Text
-                      className={`text-sm ${
-                        item.status === 'done' ? 'text-ink-faint line-through' : 'text-ink'
-                      }`}>
-                      {taskTitle(item)}
-                    </Text>
-                    {(priority || dueDate) && (
-                      <View className="flex-row items-center gap-2">
-                        {priority && (
-                          <View className={`rounded px-1.5 py-0.5 ${priorityClassNames[priority].bg}`}>
-                            <Text className={`text-xs ${priorityClassNames[priority].text}`}>
-                              {PRIORITY_LABELS[priority]}
-                            </Text>
-                          </View>
-                        )}
-                        {dueDate && (
-                          <Text className={`text-xs ${overdue ? 'text-danger' : 'text-ink-faint'}`}>
-                            {formatDateDisplay(dueDate)}
+                  {/* The date chip is its own target, so it sits beside the title's
+                      press area rather than nested inside it. */}
+                  <View className="flex-1 gap-1">
+                    <Pressable onPress={() => setEditingTask(item)}>
+                      <Text
+                        className={`text-sm ${
+                          item.status === 'done' ? 'text-ink-faint line-through' : 'text-ink'
+                        }`}>
+                        {taskTitle(item)}
+                      </Text>
+                    </Pressable>
+                    <View className="flex-row items-center gap-2">
+                      {priority && (
+                        <View className={`rounded px-1.5 py-0.5 ${priorityClassNames[priority].bg}`}>
+                          <Text className={`text-xs ${priorityClassNames[priority].text}`}>
+                            {PRIORITY_LABELS[priority]}
                           </Text>
-                        )}
-                      </View>
-                    )}
-                  </Pressable>
+                        </View>
+                      )}
+                      <DueDateChip
+                        dueDate={dueDate}
+                        overdue={overdue}
+                        onPress={() => setDueDateTarget(item)}
+                      />
+                    </View>
+                  </View>
                 </View>
                 <Pressable onPress={() => setDeleteTaskTarget(item)} hitSlop={8}>
                   <Text className="text-xs text-danger">Delete</Text>
@@ -302,6 +316,14 @@ export function SectionedChecklistView({ moduleName }: SectionedChecklistViewPro
             accent={accentKey}
           />
         </Modal>
+      )}
+      {dueDateTarget && (
+        <DueDatePicker
+          value={taskDueDate(dueDateTarget)}
+          onSelect={(next) => handleSetDueDate(dueDateTarget, next)}
+          onClose={() => setDueDateTarget(null)}
+          accent={accentKey}
+        />
       )}
       {deleteTaskTarget && (
         <ConfirmDialog
