@@ -3,21 +3,31 @@ import type { EntriesController } from '@/hooks/useEntries';
 import { useModulesContext } from '@/modules/ModulesContext';
 import { getModuleAccentKey } from '@/theme/moduleAccent';
 import { moduleClassNames } from '@/theme/moduleClassNames';
-import { findDayEntry, listDayNames } from '@/lib/workoutDays';
+import {
+  dayName,
+  findDayEntry,
+  isDayPaused,
+  listDayEntries,
+  nextDayInRotation,
+  nextDayOrder,
+  reorderDays,
+} from '@/lib/workoutDays';
 import { useEffect, useState } from 'react';
 import { Pressable, ScrollView, Text, TextInput, View } from 'react-native';
 import { Button } from '../ui/Button';
-import { ConfirmDialog } from '../ui/ConfirmDialog';
+import { ConfirmDialog, ConfirmDialogBody } from '../ui/ConfirmDialog';
 import { ErrorBanner } from '../ui/ErrorBanner';
 import { Modal } from '../ui/Modal';
 import { Spinner } from '../ui/Spinner';
+import { inputBaseClassName } from '../ui/TextField';
 import { ExerciseTemplateEditor } from './ExerciseTemplateEditor';
+import { ExerciseView } from './ExerciseView';
 
 const MODULE_NAME = 'Daily Workout';
 const accentKey = getModuleAccentKey(MODULE_NAME);
 const accentClasses = moduleClassNames[accentKey];
 
-interface SessionExercise {
+export interface SessionExercise {
   title: string;
   targetSets: number;
   targetReps: number;
@@ -34,17 +44,14 @@ function isSession(entry: Entry): boolean {
   return entry.payload.kind === 'session';
 }
 
-function computeNextDay(entries: Entry[], days: string[]): string | null {
-  if (days.length === 0) return null;
+function computeNextDay(entries: Entry[], days: string[], activeDays: string[]): string | null {
   const doneSessions = entries.filter((e) => isSession(e) && e.status === 'done');
-  if (doneSessions.length === 0) return days[0];
-  const latest = doneSessions.reduce((a, b) =>
-    new Date(a.updated_at) > new Date(b.updated_at) ? a : b,
-  );
-  const lastDay = typeof latest.payload.day === 'string' ? latest.payload.day : days[0];
-  const lastIndex = days.indexOf(lastDay);
-  if (lastIndex === -1) return days[0];
-  return days[(lastIndex + 1) % days.length];
+  const latest =
+    doneSessions.length === 0
+      ? null
+      : doneSessions.reduce((a, b) => (new Date(a.updated_at) > new Date(b.updated_at) ? a : b));
+  const lastDay = typeof latest?.payload.day === 'string' ? latest.payload.day : null;
+  return nextDayInRotation(days, activeDays, lastDay);
 }
 
 function getSessionExercises(entry: Entry): SessionExercise[] {
@@ -64,6 +71,7 @@ export function WorkoutModuleView({ entries: entriesController }: WorkoutModuleV
   const [templateEditorOpen, setTemplateEditorOpen] = useState(false);
   const [pageError, setPageError] = useState<string | null>(null);
   const [deleteSessionTarget, setDeleteSessionTarget] = useState<Entry | null>(null);
+  const [viewSessionTarget, setViewSessionTarget] = useState<Entry | null>(null);
   const [deleteTemplateTarget, setDeleteTemplateTarget] = useState<Entry | null>(null);
   const [deleteDayTarget, setDeleteDayTarget] = useState<string | null>(null);
 
@@ -94,8 +102,10 @@ export function WorkoutModuleView({ entries: entriesController }: WorkoutModuleV
     );
   }
 
-  const days = listDayNames(entries);
-  const nextDay = computeNextDay(entries, days);
+  const dayEntries = listDayEntries(entries);
+  const days = dayEntries.map(dayName);
+  const activeDays = dayEntries.filter((entry) => !isDayPaused(entry)).map(dayName);
+  const nextDay = computeNextDay(entries, days, activeDays);
   const doneSessions = sessions
     .filter((s) => s.status === 'done')
     .sort((a, b) => new Date(b.updated_at).getTime() - new Date(a.updated_at).getTime());
@@ -106,6 +116,7 @@ export function WorkoutModuleView({ entries: entriesController }: WorkoutModuleV
 
   async function handleDeleteTemplate() {
     if (!deleteTemplateTarget) return;
+    setPageError(null);
     try {
       await remove(deleteTemplateTarget.id);
       setDeleteTemplateTarget(null);
@@ -115,7 +126,32 @@ export function WorkoutModuleView({ entries: entriesController }: WorkoutModuleV
   }
 
   async function handleCreateDay(name: string) {
-    await create({ payload: { kind: 'day', name } });
+    await create({ payload: { kind: 'day', name, sortOrder: nextDayOrder(entries) } });
+  }
+
+  async function handleTogglePaused(name: string) {
+    const dayEntry = findDayEntry(entries, name);
+    if (!dayEntry) return;
+    setPageError(null);
+    try {
+      await update(dayEntry.id, { payload: { ...dayEntry.payload, paused: !isDayPaused(dayEntry) } });
+    } catch (err) {
+      setPageError((err as Error).message ?? 'Something went wrong.');
+    }
+  }
+
+  async function handleMoveDay(name: string, direction: -1 | 1) {
+    const reordered = reorderDays(entries, name, direction);
+    if (!reordered) return;
+    setPageError(null);
+    try {
+      for (const { entry, sortOrder } of reordered) {
+        if (entry.payload.sortOrder === sortOrder) continue;
+        await update(entry.id, { payload: { ...entry.payload, sortOrder } });
+      }
+    } catch (err) {
+      setPageError((err as Error).message ?? 'Something went wrong.');
+    }
   }
 
   async function handleDeleteDay() {
@@ -183,6 +219,31 @@ export function WorkoutModuleView({ entries: entriesController }: WorkoutModuleV
     }
   }
 
+  // Exercise/day deletes are only reachable from inside the "Edit exercises"
+  // modal, so they confirm *within* that modal — a nested RN Modal never
+  // presents on iOS while another one is showing, which left both undeletable.
+  const editorConfirm = deleteTemplateTarget
+    ? {
+        title: 'Delete exercise',
+        message: `Delete "${
+          typeof deleteTemplateTarget.payload.title === 'string'
+            ? deleteTemplateTarget.payload.title
+            : 'this exercise'
+        }" from the template?`,
+        confirmLabel: 'Delete',
+        onConfirm: handleDeleteTemplate,
+        onCancel: () => setDeleteTemplateTarget(null),
+      }
+    : deleteDayTarget
+      ? {
+          title: 'Remove workout',
+          message: `Remove "${deleteDayTarget}" from your rotation? This also deletes its exercises.`,
+          confirmLabel: 'Remove',
+          onConfirm: handleDeleteDay,
+          onCancel: () => setDeleteDayTarget(null),
+        }
+      : null;
+
   return (
     <View className="flex-1 bg-background p-4">
       <View className="mb-4 flex-row items-center justify-between">
@@ -217,7 +278,7 @@ export function WorkoutModuleView({ entries: entriesController }: WorkoutModuleV
                     </Text>
                     <View className="flex-row gap-2">
                       <TextInput
-                        className="w-16 rounded-md border border-border bg-surface px-2 py-1.5 text-center text-sm text-ink"
+                        className={`${inputBaseClassName} w-16 px-2 py-1.5 text-center`}
                         placeholderTextColor="#626B7A"
                         placeholder="Sets"
                         keyboardType="numeric"
@@ -225,7 +286,7 @@ export function WorkoutModuleView({ entries: entriesController }: WorkoutModuleV
                         onChangeText={(text) => updateDraft(index, 'actualSets', text)}
                       />
                       <TextInput
-                        className="w-16 rounded-md border border-border bg-surface px-2 py-1.5 text-center text-sm text-ink"
+                        className={`${inputBaseClassName} w-16 px-2 py-1.5 text-center`}
                         placeholderTextColor="#626B7A"
                         placeholder="Reps"
                         keyboardType="numeric"
@@ -233,7 +294,7 @@ export function WorkoutModuleView({ entries: entriesController }: WorkoutModuleV
                         onChangeText={(text) => updateDraft(index, 'actualReps', text)}
                       />
                       <TextInput
-                        className="w-20 rounded-md border border-border bg-surface px-2 py-1.5 text-center text-sm text-ink"
+                        className={`${inputBaseClassName} w-20 px-2 py-1.5 text-center`}
                         placeholderTextColor="#626B7A"
                         placeholder="Weight"
                         keyboardType="numeric"
@@ -262,7 +323,9 @@ export function WorkoutModuleView({ entries: entriesController }: WorkoutModuleV
           ) : (
             <View className="items-center gap-3 rounded-md border border-border bg-surface p-4">
               <Text className="text-sm text-ink-muted">
-                No workouts in your rotation yet — add one via "Edit exercises".
+                {days.length === 0
+                  ? 'No workouts in your rotation yet — add one via "Edit exercises".'
+                  : 'Every workout is paused — resume one via "Edit exercises".'}
               </Text>
             </View>
           )}
@@ -271,39 +334,69 @@ export function WorkoutModuleView({ entries: entriesController }: WorkoutModuleV
             <View className="gap-2">
               <Text className="text-sm font-semibold text-ink-muted">Recent workouts</Text>
               {doneSessions.map((session) => (
-                <View
+                <Pressable
                   key={session.id}
-                  className="flex-row items-center justify-between rounded-md border border-border bg-surface p-3">
+                  className="flex-row items-center justify-between rounded-md border border-border bg-surface p-3 active:bg-surface-raised"
+                  onPress={() => setViewSessionTarget(session)}>
                   <Text className="text-sm text-ink">
                     {String(session.payload.day)} — {new Date(session.updated_at).toLocaleDateString()}
                   </Text>
                   <Pressable onPress={() => setDeleteSessionTarget(session)} hitSlop={8}>
                     <Text className="text-xs text-danger">Delete</Text>
                   </Pressable>
-                </View>
+                </Pressable>
               ))}
             </View>
           )}
         </ScrollView>
       )}
       {templateEditorOpen && (
-        <Modal title="Edit exercises" onClose={() => setTemplateEditorOpen(false)}>
-          <ScrollView style={{ maxHeight: 420 }}>
-            <ExerciseTemplateEditor
-              days={days}
-              templates={templates}
-              onCreateExercise={handleCreateTemplate}
-              onDeleteExercise={(entry) => setDeleteTemplateTarget(entry)}
-              onCreateDay={handleCreateDay}
-              onDeleteDay={(name) => setDeleteDayTarget(name)}
-            />
-          </ScrollView>
-          <View className="mt-4 flex-row justify-end">
-            <Button variant="secondary" onPress={() => setTemplateEditorOpen(false)}>
-              Done
-            </Button>
+        <Modal
+          title={editorConfirm?.title ?? 'Edit exercises'}
+          onClose={editorConfirm ? editorConfirm.onCancel : () => setTemplateEditorOpen(false)}>
+          {/* Hidden rather than unmounted while confirming, so the half-typed
+              exercise/workout name in the editor survives the round trip. */}
+          <View style={editorConfirm ? { display: 'none' } : undefined}>
+            {/* `shrink` matters: RN defaults flexShrink to 0, so without it this
+                keeps its full 420px and pushes the footer out of the capped card
+                once the keyboard is up. */}
+            <ScrollView className="shrink" style={{ maxHeight: 420 }} keyboardShouldPersistTaps="handled">
+              <ExerciseTemplateEditor
+                days={dayEntries}
+                templates={templates}
+                onCreateExercise={handleCreateTemplate}
+                onDeleteExercise={(entry) => setDeleteTemplateTarget(entry)}
+                onCreateDay={handleCreateDay}
+                onMoveDay={handleMoveDay}
+                onTogglePaused={handleTogglePaused}
+                onDeleteDay={(name) => setDeleteDayTarget(name)}
+              />
+            </ScrollView>
+            <View className="mt-4 flex-row justify-end">
+              <Button variant="secondary" onPress={() => setTemplateEditorOpen(false)}>
+                Done
+              </Button>
+            </View>
           </View>
+          {editorConfirm && (
+            <ConfirmDialogBody
+              message={editorConfirm.message}
+              confirmLabel={editorConfirm.confirmLabel}
+              error={pageError}
+              onConfirm={editorConfirm.onConfirm}
+              onCancel={editorConfirm.onCancel}
+            />
+          )}
         </Modal>
+      )}
+      {viewSessionTarget && (
+        <ExerciseView
+          title={`${String(viewSessionTarget.payload.day)} Day — ${new Date(
+            viewSessionTarget.updated_at,
+          ).toLocaleDateString()}`}
+          workout={getSessionExercises(viewSessionTarget)}
+          onCancel={() => setViewSessionTarget(null)}
+        />
       )}
       {deleteSessionTarget && (
         <ConfirmDialog
@@ -314,28 +407,6 @@ export function WorkoutModuleView({ entries: entriesController }: WorkoutModuleV
           confirmLabel={deleteSessionTarget.status === 'active' ? 'Discard' : 'Delete'}
           onConfirm={handleDeleteSession}
           onCancel={() => setDeleteSessionTarget(null)}
-        />
-      )}
-      {deleteTemplateTarget && (
-        <ConfirmDialog
-          title="Delete exercise"
-          message={`Delete "${
-            typeof deleteTemplateTarget.payload.title === 'string'
-              ? deleteTemplateTarget.payload.title
-              : 'this exercise'
-          }" from the template?`}
-          confirmLabel="Delete"
-          onConfirm={handleDeleteTemplate}
-          onCancel={() => setDeleteTemplateTarget(null)}
-        />
-      )}
-      {deleteDayTarget && (
-        <ConfirmDialog
-          title="Remove workout"
-          message={`Remove "${deleteDayTarget}" from your rotation? This also deletes its exercises.`}
-          confirmLabel="Remove"
-          onConfirm={handleDeleteDay}
-          onCancel={() => setDeleteDayTarget(null)}
         />
       )}
     </View>

@@ -5,6 +5,8 @@ import { goalAmount, isGoalEntry } from '@/lib/goals';
 import { lastSevenDaysHealth } from '@/lib/healthHistory';
 import { sumField } from '@/lib/logTotals';
 import { useModulesContext } from '@/modules/ModulesContext';
+import { useNavigation } from 'expo-router';
+import { useEffect } from 'react';
 import { View } from 'react-native';
 import { WeeklyHealthBar } from '../ui/WeeklyHealthBar';
 import { DietModuleView } from './DietModuleView';
@@ -18,6 +20,17 @@ const ALL_ENTRIES_LIMIT = 10_000;
 
 export function HealthTabView({ action }: { action?: string }) {
   const { findByName, loading: modulesLoading } = useModulesContext();
+  const navigation = useNavigation<{ setParams: (params: { action?: string }) => void }>();
+
+  // Deep links (e.g. the "Log Food" Shortcut) pass ?action=addFood to jump
+  // straight into the Add-food prompt. Strip it once consumed, or every later
+  // remount of DietModuleView (any Diet/Water/Workout segment switch) reopens
+  // the modal. Must go through the screen's own navigation object, not the
+  // global `router` — the latter dispatches SET_PARAMS without a `source`, so
+  // the root navigator applies it to its own focused route instead of this one.
+  useEffect(() => {
+    if (action) navigation.setParams({ action: undefined });
+  }, [action, navigation]);
 
   const diet = useEntries({ moduleId: findByName('Daily Diet')?.id, limit: ALL_ENTRIES_LIMIT });
   const water = useEntries({ moduleId: findByName('Water')?.id, limit: ALL_ENTRIES_LIMIT });

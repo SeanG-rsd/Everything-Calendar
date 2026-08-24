@@ -12,16 +12,20 @@ interface ConfirmDialogProps {
   onCancel: () => void;
 }
 
-export function ConfirmDialog({
-  title,
+/**
+ * The dialog's contents without a <Modal> of its own — for confirmations raised
+ * from inside an already-open Modal, since iOS refuses to present a second RN
+ * Modal on top of one that's already showing (the nested one silently no-ops).
+ */
+export function ConfirmDialogBody({
   message,
   confirmLabel = 'Confirm',
   error,
   onConfirm,
   onCancel,
-}: ConfirmDialogProps) {
+}: Omit<ConfirmDialogProps, 'title'>) {
   return (
-    <Modal title={title} onClose={onCancel}>
+    <>
       <Text className="mb-4 text-sm text-ink-muted">{message}</Text>
       {error && (
         <View className="mb-4">
@@ -36,6 +40,14 @@ export function ConfirmDialog({
           {confirmLabel}
         </Button>
       </View>
+    </>
+  );
+}
+
+export function ConfirmDialog({ title, onCancel, ...body }: ConfirmDialogProps) {
+  return (
+    <Modal title={title} onClose={onCancel}>
+      <ConfirmDialogBody onCancel={onCancel} {...body} />
     </Modal>
   );
 }

@@ -1,8 +1,12 @@
 import type { Entry } from '@/api/types';
+import { dayName, isDayPaused } from '@/lib/workoutDays';
+import { colors, moduleAccents } from '@/theme/colors';
+import Ionicons from '@expo/vector-icons/Ionicons';
 import { useState } from 'react';
 import { Pressable, Text, TextInput, View } from 'react-native';
 import { Button } from '../ui/Button';
 import { ErrorBanner } from '../ui/ErrorBanner';
+import { inputBaseClassName } from '../ui/TextField';
 
 interface ExerciseDraft {
   title: string;
@@ -13,11 +17,15 @@ interface ExerciseDraft {
 const EMPTY_DRAFT: ExerciseDraft = { title: '', sets: '3', reps: '8' };
 
 interface ExerciseTemplateEditorProps {
-  days: string[];
+  /** The whole rotation in order, paused days included — they stay editable. */
+  days: Entry[];
   templates: Entry[];
   onCreateExercise: (day: string, title: string, targetSets: number, targetReps: number) => Promise<void>;
   onDeleteExercise: (entry: Entry) => void;
   onCreateDay: (name: string) => Promise<void>;
+  /** Moves a workout one slot earlier (-1) or later (1) in the rotation. */
+  onMoveDay: (name: string, direction: -1 | 1) => void;
+  onTogglePaused: (name: string) => void;
   onDeleteDay: (name: string) => void;
 }
 
@@ -31,6 +39,8 @@ export function ExerciseTemplateEditor({
   onCreateExercise,
   onDeleteExercise,
   onCreateDay,
+  onMoveDay,
+  onTogglePaused,
   onDeleteDay,
 }: ExerciseTemplateEditorProps) {
   const [drafts, setDrafts] = useState<Record<string, ExerciseDraft>>({});
@@ -44,7 +54,7 @@ export function ExerciseTemplateEditor({
   async function handleAddDay() {
     const name = newDayName.trim();
     if (!name) return;
-    if (days.some((d) => d.toLowerCase() === name.toLowerCase())) {
+    if (days.some((d) => dayName(d).toLowerCase() === name.toLowerCase())) {
       setError(`"${name}" is already in your rotation.`);
       return;
     }
@@ -80,7 +90,7 @@ export function ExerciseTemplateEditor({
         <Text className="text-sm font-semibold text-ink-muted">Add a workout</Text>
         <View className="flex-row gap-2">
           <TextInput
-            className="flex-1 rounded-md border border-border bg-surface px-3 py-2 text-sm text-ink"
+            className={`${inputBaseClassName} flex-1 px-3 py-2`}
             placeholderTextColor="#626B7A"
             placeholder="e.g. Back and Biceps"
             value={newDayName}
@@ -94,67 +104,101 @@ export function ExerciseTemplateEditor({
       {days.length === 0 ? (
         <Text className="text-sm text-ink-muted">No workouts in your rotation yet — add one above.</Text>
       ) : (
-        days.map((day) => (
-          <View key={day} className="gap-2">
-            <View className="flex-row items-center justify-between">
-              <Text className="text-sm font-semibold text-ink-muted">{day}</Text>
-              <Pressable onPress={() => onDeleteDay(day)} hitSlop={8}>
-                <Text className="text-xs text-danger">Remove workout</Text>
-              </Pressable>
-            </View>
-            {templates
-              .filter((t) => t.payload.day === day)
-              .map((t) => (
-                <View
-                  key={t.id}
-                  className="flex-row items-center justify-between rounded-md border border-border bg-surface p-2">
-                  <Text className="flex-1 text-sm text-ink">
-                    {templateTitle(t)}{' '}
-                    <Text className="text-xs text-ink-muted">
-                      ({String(t.payload.targetSets)}x{String(t.payload.targetReps)})
-                    </Text>
-                  </Text>
-                  <Pressable onPress={() => onDeleteExercise(t)} hitSlop={8}>
-                    <Text className="text-xs text-danger">Delete</Text>
+        days.map((dayEntry, index) => {
+          const day = dayName(dayEntry);
+          const paused = isDayPaused(dayEntry);
+          return (
+            <View key={day} className="gap-2">
+              <View className="flex-row items-center justify-between">
+                <Text
+                  className={`flex-1 text-sm font-semibold ${paused ? 'text-ink-faint' : 'text-ink-muted'}`}>
+                  {index + 1}. {day}
+                  {paused ? <Text className="text-xs font-normal"> · paused</Text> : null}
+                </Text>
+                <View className="flex-row items-center gap-3">
+                  <Pressable onPress={() => onMoveDay(day, -1)} disabled={index === 0} hitSlop={8}>
+                    <Ionicons
+                      name="chevron-up"
+                      size={18}
+                      color={index === 0 ? colors.border : colors.inkMuted}
+                    />
+                  </Pressable>
+                  <Pressable
+                    onPress={() => onMoveDay(day, 1)}
+                    disabled={index === days.length - 1}
+                    hitSlop={8}>
+                    <Ionicons
+                      name="chevron-down"
+                      size={18}
+                      color={index === days.length - 1 ? colors.border : colors.inkMuted}
+                    />
+                  </Pressable>
+                  <Pressable onPress={() => onTogglePaused(day)} hitSlop={8}>
+                    <Ionicons
+                      name={paused ? 'play-circle-outline' : 'pause-circle-outline'}
+                      size={20}
+                      color={paused ? moduleAccents.workout.default : colors.inkMuted}
+                    />
+                  </Pressable>
+                  <Pressable onPress={() => onDeleteDay(day)} hitSlop={8}>
+                    <Text className="text-xs text-danger">Remove workout</Text>
                   </Pressable>
                 </View>
-              ))}
-            <View className="flex-row gap-2">
-              <TextInput
-                className="flex-1 rounded-md border border-border bg-surface px-3 py-2 text-sm text-ink"
-                placeholderTextColor="#626B7A"
-                placeholder="Exercise name"
-                value={draftFor(day).title}
-                onChangeText={(text) =>
-                  setDrafts((prev) => ({ ...prev, [day]: { ...draftFor(day), title: text } }))
-                }
-              />
-              <TextInput
-                className="w-14 rounded-md border border-border bg-surface px-2 py-2 text-center text-sm text-ink"
-                placeholderTextColor="#626B7A"
-                placeholder="Sets"
-                keyboardType="numeric"
-                value={draftFor(day).sets}
-                onChangeText={(text) =>
-                  setDrafts((prev) => ({ ...prev, [day]: { ...draftFor(day), sets: text } }))
-                }
-              />
-              <TextInput
-                className="w-14 rounded-md border border-border bg-surface px-2 py-2 text-center text-sm text-ink"
-                placeholderTextColor="#626B7A"
-                placeholder="Reps"
-                keyboardType="numeric"
-                value={draftFor(day).reps}
-                onChangeText={(text) =>
-                  setDrafts((prev) => ({ ...prev, [day]: { ...draftFor(day), reps: text } }))
-                }
-              />
-              <Button variant="secondary" onPress={() => handleAddExercise(day)}>
-                Add
-              </Button>
+              </View>
+              {templates
+                .filter((t) => t.payload.day === day)
+                .map((t) => (
+                  <View
+                    key={t.id}
+                    className="flex-row items-center justify-between rounded-md border border-border bg-surface p-2">
+                    <Text className="flex-1 text-sm text-ink">
+                      {templateTitle(t)}{' '}
+                      <Text className="text-xs text-ink-muted">
+                        ({String(t.payload.targetSets)}x{String(t.payload.targetReps)})
+                      </Text>
+                    </Text>
+                    <Pressable onPress={() => onDeleteExercise(t)} hitSlop={8}>
+                      <Text className="text-xs text-danger">Delete</Text>
+                    </Pressable>
+                  </View>
+                ))}
+              <View className="flex-row gap-2">
+                <TextInput
+                  className={`${inputBaseClassName} flex-1 px-3 py-2`}
+                  placeholderTextColor="#626B7A"
+                  placeholder="Exercise name"
+                  value={draftFor(day).title}
+                  onChangeText={(text) =>
+                    setDrafts((prev) => ({ ...prev, [day]: { ...draftFor(day), title: text } }))
+                  }
+                />
+                <TextInput
+                  className={`${inputBaseClassName} w-14 px-2 py-2 text-center`}
+                  placeholderTextColor="#626B7A"
+                  placeholder="Sets"
+                  keyboardType="numeric"
+                  value={draftFor(day).sets}
+                  onChangeText={(text) =>
+                    setDrafts((prev) => ({ ...prev, [day]: { ...draftFor(day), sets: text } }))
+                  }
+                />
+                <TextInput
+                  className={`${inputBaseClassName} w-14 px-2 py-2 text-center`}
+                  placeholderTextColor="#626B7A"
+                  placeholder="Reps"
+                  keyboardType="numeric"
+                  value={draftFor(day).reps}
+                  onChangeText={(text) =>
+                    setDrafts((prev) => ({ ...prev, [day]: { ...draftFor(day), reps: text } }))
+                  }
+                />
+                <Button variant="secondary" onPress={() => handleAddExercise(day)}>
+                  Add
+                </Button>
+              </View>
             </View>
-          </View>
-        ))
+          );
+        })
       )}
     </View>
   );
