@@ -1,5 +1,6 @@
 import type { Entry } from '@/api/types';
-import { todayIso } from './date';
+import { parseDateOnly, todayIso } from './date';
+import { daysBetween } from './quickDates';
 
 export type Priority = 'low' | 'medium' | 'high';
 
@@ -29,6 +30,20 @@ export function taskDueDate(entry: Entry): string | null {
 export function isTaskOverdue(entry: Entry): boolean {
   const dueDate = taskDueDate(entry);
   return dueDate != null && entry.status !== 'done' && dueDate < todayIso();
+}
+
+/** How soon a due date lands, which is what colours its chip — see components/ui/DueDateChip.tsx. */
+export type DueDateProximity = 'overdue' | 'today' | 'tomorrow' | 'soon' | 'later';
+
+/** 'soon' reaches to the end of the week ahead, the same span the picker's "Next week" shortcut covers. */
+const SOON_DAYS = 7;
+
+export function dueDateProximity(dueDate: string, from: string = todayIso()): DueDateProximity {
+  const days = daysBetween(parseDateOnly(from), parseDateOnly(dueDate));
+  if (days < 0) return 'overdue';
+  if (days === 0) return 'today';
+  if (days === 1) return 'tomorrow';
+  return days <= SOON_DAYS ? 'soon' : 'later';
 }
 
 function priorityRank(entry: Entry): number {

@@ -1,5 +1,6 @@
 import type { Entry } from '@/api/types';
-import { compareTasks, isTaskOverdue, taskDueDate, taskPriority } from '../tasks';
+import { todayIso } from '../date';
+import { compareTasks, dueDateProximity, isTaskOverdue, taskDueDate, taskPriority } from '../tasks';
 
 function makeEntry(id: number, payload: Record<string, unknown>, status = 'active'): Entry {
   return {
@@ -31,6 +32,30 @@ describe('isTaskOverdue', () => {
     expect(isTaskOverdue(makeEntry(2, { dueDate: '2000-01-01' }, 'done'))).toBe(false);
     expect(isTaskOverdue(makeEntry(3, { dueDate: '2999-01-01' }))).toBe(false);
     expect(isTaskOverdue(makeEntry(4, {}))).toBe(false);
+  });
+});
+
+describe('dueDateProximity', () => {
+  const today = '2026-09-04';
+
+  it('buckets a date by how many days ahead of today it lands', () => {
+    expect(dueDateProximity('2026-09-03', today)).toBe('overdue');
+    expect(dueDateProximity('2026-09-04', today)).toBe('today');
+    expect(dueDateProximity('2026-09-05', today)).toBe('tomorrow');
+    expect(dueDateProximity('2026-09-06', today)).toBe('soon');
+    // Seven days out is the last day still inside the week ahead; eight is past it.
+    expect(dueDateProximity('2026-09-11', today)).toBe('soon');
+    expect(dueDateProximity('2026-09-12', today)).toBe('later');
+  });
+
+  it('counts days across a month boundary rather than comparing calendar months', () => {
+    expect(dueDateProximity('2026-10-01', '2026-09-30')).toBe('tomorrow');
+    expect(dueDateProximity('2026-09-30', '2026-10-01')).toBe('overdue');
+    expect(dueDateProximity('2026-10-05', '2026-09-30')).toBe('soon');
+  });
+
+  it('measures from today when no reference date is given', () => {
+    expect(dueDateProximity(todayIso())).toBe('today');
   });
 });
 

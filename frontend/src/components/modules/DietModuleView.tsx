@@ -3,6 +3,7 @@ import type { EntriesController } from '@/hooks/useEntries';
 import { isHistoryEntry } from '@/lib/goalHistory';
 import { findGoalEntry, goalAmount, isGoalEntry } from '@/lib/goals';
 import { useModulesContext } from '@/modules/ModulesContext';
+import { BOTTOM_NAV_CLEARANCE } from '@/theme/layout';
 import { getModuleAccentKey } from '@/theme/moduleAccent';
 import { moduleClassNames } from '@/theme/moduleClassNames';
 import { useEffect, useState } from 'react';
@@ -132,7 +133,7 @@ export function DietModuleView({ entries: entriesController, autoOpenAdd }: Diet
         <FlatList
           data={logEntries}
           keyExtractor={(entry) => String(entry.id)}
-          contentContainerClassName="gap-2"
+          contentContainerClassName={`gap-2 ${BOTTOM_NAV_CLEARANCE}`}
           renderItem={({ item }) => (
             <View className="flex-row items-center justify-between rounded-md border border-border bg-surface p-3">
               <Text className="flex-1 text-sm text-ink">{entryName(item)}</Text>

@@ -2,6 +2,7 @@ import type { Entry } from '@/api/types';
 import { useEntries } from '@/hooks/useEntries';
 import { compareTasks, isTaskOverdue, taskDueDate, taskPriority, taskTitle, PRIORITY_LABELS } from '@/lib/tasks';
 import { useModulesContext } from '@/modules/ModulesContext';
+import { BOTTOM_NAV_CLEARANCE } from '@/theme/layout';
 import { getModuleAccentKey } from '@/theme/moduleAccent';
 import { moduleClassNames } from '@/theme/moduleClassNames';
 import { priorityClassNames } from '@/theme/priorityClassNames';
@@ -195,7 +196,7 @@ export function SectionedChecklistView({ moduleName }: SectionedChecklistViewPro
         <SectionList
           sections={groups}
           keyExtractor={(item) => String(item.id)}
-          contentContainerClassName="gap-2"
+          contentContainerClassName={`gap-2 ${BOTTOM_NAV_CLEARANCE}`}
           stickySectionHeadersEnabled={false}
           renderSectionHeader={({ section: group }) => (
             <View className="mb-2 mt-3 gap-2 bg-background">

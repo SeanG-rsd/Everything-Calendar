@@ -3,6 +3,7 @@ import { useEntries } from '@/hooks/useEntries';
 import { isHistoryEntry, lastSevenDays } from '@/lib/goalHistory';
 import { metricProgress } from '@/lib/totals';
 import { useModulesContext } from '@/modules/ModulesContext';
+import { BOTTOM_NAV_CLEARANCE } from '@/theme/layout';
 import { getModuleAccentKey } from '@/theme/moduleAccent';
 import { moduleClassNames } from '@/theme/moduleClassNames';
 import { useState } from 'react';
@@ -141,7 +142,7 @@ export function TotalsModuleView({ moduleName }: TotalsModuleViewProps) {
         <FlatList
           data={metricEntries}
           keyExtractor={(entry) => String(entry.id)}
-          contentContainerClassName="gap-2"
+          contentContainerClassName={`gap-2 ${BOTTOM_NAV_CLEARANCE}`}
           renderItem={({ item }) => {
             const target = typeof item.payload.target === 'number' ? item.payload.target : 0;
             const current = typeof item.payload.current === 'number' ? item.payload.current : 0;

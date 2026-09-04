@@ -1,6 +1,7 @@
 import type { Entry } from '@/api/types';
 import type { EntriesController } from '@/hooks/useEntries';
 import { useModulesContext } from '@/modules/ModulesContext';
+import { BOTTOM_NAV_CLEARANCE } from '@/theme/layout';
 import { getModuleAccentKey } from '@/theme/moduleAccent';
 import { moduleClassNames } from '@/theme/moduleClassNames';
 import {
@@ -272,7 +273,7 @@ export function WorkoutModuleView({ entries: entriesController }: WorkoutModuleV
       {loading ? (
         <Spinner />
       ) : (
-        <ScrollView contentContainerClassName="gap-4">
+        <ScrollView contentContainerClassName={`gap-4 ${BOTTOM_NAV_CLEARANCE}`}>
           {activeSession ? (
             <View className="gap-3 rounded-md border border-border bg-surface p-3">
               <Text className="text-base font-semibold text-ink">

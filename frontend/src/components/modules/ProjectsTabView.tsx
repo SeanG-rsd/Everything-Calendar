@@ -14,6 +14,7 @@ import {
 } from '@/lib/projects';
 import { useModulesContext } from '@/modules/ModulesContext';
 import { colors } from '@/theme/colors';
+import { BOTTOM_NAV_CLEARANCE } from '@/theme/layout';
 import { getModuleAccentKey } from '@/theme/moduleAccent';
 import { moduleClassNames } from '@/theme/moduleClassNames';
 import Ionicons from '@expo/vector-icons/Ionicons';
@@ -182,7 +183,7 @@ export function ProjectsTabView() {
         <FlatList
           data={activeProjects}
           keyExtractor={(entry) => String(entry.id)}
-          contentContainerClassName="gap-2"
+          contentContainerClassName={`gap-2 ${BOTTOM_NAV_CLEARANCE}`}
           renderItem={({ item }) => (
             <ProjectRow
               entry={item}

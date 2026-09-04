@@ -4,7 +4,12 @@ import { useTabPreferencesContext } from '@/tabs/TabPreferencesContext';
 import { colors, moduleAccents } from '@/theme/colors';
 import Ionicons from '@expo/vector-icons/Ionicons';
 import type { ComponentProps } from 'react';
-import { Icon, Label, NativeTabs, VectorIcon } from 'expo-router/unstable-native-tabs';
+import { NativeTabs } from 'expo-router/unstable-native-tabs';
+
+// SDK 57 hangs these off the trigger itself (NativeTabs.Trigger.Label) instead of
+// exporting them from the module, which is what SDK 54 did. Aliased so the JSX below
+// reads the same either way — see AGENTS.md, this shape has flipped once already.
+const { Icon, Label, VectorIcon } = NativeTabs.Trigger;
 
 export default function TabsLayout() {
   const { findByName } = useModulesContext();

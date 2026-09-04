@@ -2,6 +2,7 @@ import type { Entry } from '@/api/types';
 import { useEntries } from '@/hooks/useEntries';
 import { compareTasks, isTaskOverdue, taskDueDate } from '@/lib/tasks';
 import { useModulesContext } from '@/modules/ModulesContext';
+import { BOTTOM_NAV_CLEARANCE } from '@/theme/layout';
 import { getModuleAccentKey } from '@/theme/moduleAccent';
 import { moduleClassNames } from '@/theme/moduleClassNames';
 import { useState } from 'react';
@@ -129,7 +130,7 @@ export function ChecklistModuleView({ moduleName }: ChecklistModuleViewProps) {
         <FlatList
           data={items}
           keyExtractor={(entry) => String(entry.id)}
-          contentContainerClassName="gap-2"
+          contentContainerClassName={`gap-2 ${BOTTOM_NAV_CLEARANCE}`}
           renderItem={({ item }) => (
             <Pressable
               onPress={() => handleToggle(item)}
