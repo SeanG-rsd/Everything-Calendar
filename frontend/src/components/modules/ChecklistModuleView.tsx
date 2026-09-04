@@ -1,5 +1,6 @@
 import type { Entry } from '@/api/types';
 import { useEntries } from '@/hooks/useEntries';
+import { compareTasks, isTaskOverdue, taskDueDate } from '@/lib/tasks';
 import { useModulesContext } from '@/modules/ModulesContext';
 import { getModuleAccentKey } from '@/theme/moduleAccent';
 import { moduleClassNames } from '@/theme/moduleClassNames';
@@ -7,6 +8,8 @@ import { useState } from 'react';
 import { FlatList, Pressable, Text, View } from 'react-native';
 import { Button } from '../ui/Button';
 import { ConfirmDialog } from '../ui/ConfirmDialog';
+import { DueDateChip } from '../ui/DueDateChip';
+import { DueDatePicker } from '../ui/DueDatePicker';
 import { ErrorBanner } from '../ui/ErrorBanner';
 import { Spinner } from '../ui/Spinner';
 import { TextField } from '../ui/TextField';
@@ -30,6 +33,7 @@ export function ChecklistModuleView({ moduleName }: ChecklistModuleViewProps) {
   const [newTitle, setNewTitle] = useState('');
   const [pageError, setPageError] = useState<string | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<Entry | null>(null);
+  const [dueDateTarget, setDueDateTarget] = useState<Entry | null>(null);
 
   if (modulesLoading) {
     return (
@@ -67,6 +71,16 @@ export function ChecklistModuleView({ moduleName }: ChecklistModuleViewProps) {
     }
   }
 
+  /** Straight from the row's date chip — there's no form around it to press Save on. */
+  async function handleSetDueDate(entry: Entry, dueDate: string | null) {
+    setPageError(null);
+    try {
+      await update(entry.id, { payload: { ...entry.payload, dueDate } });
+    } catch (err) {
+      setPageError((err as Error).message ?? 'Something went wrong.');
+    }
+  }
+
   async function handleDelete() {
     if (!deleteTarget) return;
     try {
@@ -78,6 +92,9 @@ export function ChecklistModuleView({ moduleName }: ChecklistModuleViewProps) {
   }
 
   const doneCount = entries.filter((entry) => entry.status === 'done').length;
+  // The same ordering rule the to-do list uses: soonest due date first, undated
+  // last. Nothing here carries a priority, so compareTasks reduces to just that.
+  const items = entries.slice().sort(compareTasks);
 
   return (
     <View className="flex-1 bg-background p-4">
@@ -110,7 +127,7 @@ export function ChecklistModuleView({ moduleName }: ChecklistModuleViewProps) {
         <Text className="text-sm text-ink-muted">No items yet — add one above.</Text>
       ) : (
         <FlatList
-          data={entries}
+          data={items}
           keyExtractor={(entry) => String(entry.id)}
           contentContainerClassName="gap-2"
           renderItem={({ item }) => (
@@ -126,18 +143,36 @@ export function ChecklistModuleView({ moduleName }: ChecklistModuleViewProps) {
                   }`}>
                   {item.status === 'done' && <Text className="text-xs text-on-accent">✓</Text>}
                 </View>
-                <Text
-                  className={`flex-1 text-sm ${
-                    item.status === 'done' ? 'text-ink-faint line-through' : 'text-ink'
-                  }`}>
-                  {entryTitle(item)}
-                </Text>
+                <View className="flex-1 gap-1">
+                  <Text
+                    className={`text-sm ${
+                      item.status === 'done' ? 'text-ink-faint line-through' : 'text-ink'
+                    }`}>
+                    {entryTitle(item)}
+                  </Text>
+                  {/* Its own press target inside the row: RN hands a touch to the
+                      innermost Pressable, so tapping the chip opens the picker
+                      rather than ticking the goal off. */}
+                  <DueDateChip
+                    dueDate={taskDueDate(item)}
+                    overdue={isTaskOverdue(item)}
+                    onPress={() => setDueDateTarget(item)}
+                  />
+                </View>
               </View>
               <Pressable onPress={() => setDeleteTarget(item)} hitSlop={8}>
                 <Text className="text-xs text-danger">Delete</Text>
               </Pressable>
             </Pressable>
           )}
+        />
+      )}
+      {dueDateTarget && (
+        <DueDatePicker
+          value={taskDueDate(dueDateTarget)}
+          onSelect={(next) => handleSetDueDate(dueDateTarget, next)}
+          onClose={() => setDueDateTarget(null)}
+          accent={accentKey}
         />
       )}
       {deleteTarget && (

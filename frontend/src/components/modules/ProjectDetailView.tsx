@@ -24,8 +24,17 @@ import { moduleClassNames } from '@/theme/moduleClassNames';
 import Ionicons from '@expo/vector-icons/Ionicons';
 import DateTimePicker, { type DateTimePickerEvent } from '@react-native-community/datetimepicker';
 import { useRouter } from 'expo-router';
-import { useEffect, useState } from 'react';
-import { Platform, Pressable, ScrollView, Text, View } from 'react-native';
+import { useEffect, useRef, useState } from 'react';
+import {
+  Keyboard,
+  KeyboardAvoidingView,
+  Platform,
+  Pressable,
+  ScrollView,
+  Text,
+  View,
+  type LayoutChangeEvent,
+} from 'react-native';
 import { Button } from '../ui/Button';
 import { ConfirmDialog } from '../ui/ConfirmDialog';
 import { DueDateChip } from '../ui/DueDateChip';
@@ -77,6 +86,47 @@ export function ProjectDetailView({ projectId }: ProjectDetailViewProps) {
   const [dueDateTarget, setDueDateTarget] = useState<Entry | null>(null);
   const [startPickerOpen, setStartPickerOpen] = useState(false);
   const [endPickerOpen, setEndPickerOpen] = useState(false);
+
+  const scrollRef = useRef<ScrollView>(null);
+  const fieldOffsets = useRef<Record<string, number>>({});
+  const [focusedField, setFocusedField] = useState<string | null>(null);
+
+  /** Records a field's offset within the scrolled content as it lays out. */
+  function rememberOffset(key: string) {
+    return (event: LayoutChangeEvent) => {
+      fieldOffsets.current[key] = event.nativeEvent.layout.y;
+    };
+  }
+
+  /**
+   * Pulls a field to the top of the viewport so the keyboard — which covers
+   * roughly the bottom half — can't sit over what's being typed.
+   */
+  function scrollFieldIntoView(key: string) {
+    const y = fieldOffsets.current[key];
+    if (y === undefined) return;
+    scrollRef.current?.scrollTo({ y: Math.max(y - 12, 0), animated: true });
+  }
+
+  function handleFieldFocus(key: string) {
+    setFocusedField(key);
+    // Focus moving between fields while the keyboard is already up: no
+    // keyboardDidShow follows, so this is the only chance to scroll.
+    scrollFieldIntoView(key);
+  }
+
+  useEffect(() => {
+    if (!focusedField) return;
+    // Wait for the keyboard to finish opening: until the view has shrunk,
+    // scrollTo() clamps at the old maximum offset and stops short.
+    const show = Keyboard.addListener('keyboardDidShow', () => scrollFieldIntoView(focusedField));
+    const hide = Keyboard.addListener('keyboardDidHide', () => setFocusedField(null));
+    return () => {
+      show.remove();
+      hide.remove();
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [focusedField]);
 
   useEffect(() => {
     if (!entry) return;
@@ -225,172 +275,191 @@ export function ProjectDetailView({ projectId }: ProjectDetailViewProps) {
           <ErrorBanner message={modulesError ?? error ?? 'Project not found.'} />
         </View>
       ) : (
-        <ScrollView className="flex-1 bg-background" contentContainerClassName="gap-6 p-4">
-          <ErrorBanner message={pageError} />
+        <KeyboardAvoidingView
+          style={{ flex: 1 }}
+          behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
+          {/*
+            Android's window already resizes itself for the keyboard, so only iOS
+            needs padding here — adding it on both shrinks the view twice over.
+          */}
+          <ScrollView
+            ref={scrollRef}
+            className="flex-1 bg-background"
+            contentContainerClassName="gap-6 p-4 pb-24"
+            keyboardShouldPersistTaps="handled">
+            <ErrorBanner message={pageError} />
 
-          <View className="gap-2">
-            <View className="flex-row items-center gap-2">
-              <Text className="text-sm font-medium text-ink-muted">Status</Text>
-              {isProjectArchived(entry) && (
-                <View className="rounded bg-surface-raised px-1.5 py-0.5">
-                  <Text className="text-xs text-ink-faint">Archived</Text>
-                </View>
-              )}
-            </View>
-            <View className="flex-row flex-wrap gap-2">
-              {PROJECT_STATUSES.map((status) => {
-                const selected = projectStatus(entry) === status;
-                return (
-                  <Pressable
-                    key={status}
-                    onPress={() => handleChangeStatus(status)}
-                    className={`rounded-md border px-3 py-2 ${
-                      selected ? `${accentClasses.border} ${accentClasses.bgSubtle}` : 'border-border bg-surface'
-                    }`}>
-                    <Text className={`text-sm ${selected ? accentClasses.text : 'text-ink-muted'}`}>
-                      {PROJECT_STATUS_LABELS[status]}
-                    </Text>
-                  </Pressable>
-                );
-              })}
-            </View>
-          </View>
-
-          <View className="flex-row gap-4">
-            <View className="flex-1 gap-2">
-              <Text className="text-sm font-medium text-ink-muted">Start date</Text>
-              <View className="flex-row gap-2">
-                <Pressable
-                  onPress={() => setStartPickerOpen(true)}
-                  className="flex-1 rounded-md border border-border bg-surface px-3 py-2">
-                  <Text className="text-sm text-ink">
-                    {projectStartDate(entry) ? formatDateDisplay(projectStartDate(entry)!) : 'Not set'}
-                  </Text>
-                </Pressable>
-                {projectStartDate(entry) && (
-                  <Button variant="secondary" onPress={() => handleChangeStartDate(null)}>
-                    Clear
-                  </Button>
+            <View className="gap-2">
+              <View className="flex-row items-center gap-2">
+                <Text className="text-sm font-medium text-ink-muted">Status</Text>
+                {isProjectArchived(entry) && (
+                  <View className="rounded bg-surface-raised px-1.5 py-0.5">
+                    <Text className="text-xs text-ink-faint">Archived</Text>
+                  </View>
                 )}
               </View>
-            </View>
-
-            <View className="flex-1 gap-2">
-              <Text className="text-sm font-medium text-ink-muted">End date</Text>
-              <View className="flex-row gap-2">
-                <Pressable
-                  onPress={() => setEndPickerOpen(true)}
-                  className="flex-1 rounded-md border border-border bg-surface px-3 py-2">
-                  <Text className="text-sm text-ink">
-                    {projectEndDate(entry) ? formatDateDisplay(projectEndDate(entry)!) : 'Not set'}
-                  </Text>
-                </Pressable>
-                {projectEndDate(entry) && (
-                  <Button variant="secondary" onPress={() => handleChangeEndDate(null)}>
-                    Clear
-                  </Button>
-                )}
-              </View>
-            </View>
-          </View>
-
-          <TextField
-            label="Description"
-            value={description}
-            onChangeText={setDescription}
-            onBlur={handleSaveDescription}
-            placeholder="Short description…"
-          />
-
-          <TextField
-            label="Notes"
-            value={notes}
-            onChangeText={setNotes}
-            onBlur={handleSaveNotes}
-            placeholder="Notes…"
-            multiline
-            numberOfLines={6}
-            className="min-h-32"
-            textAlignVertical="top"
-          />
-
-          <View className="gap-2">
-            <Text className="text-sm font-medium text-ink-muted">To-dos</Text>
-            <View className="flex-row items-end gap-2">
-              <View className="flex-1">
-                <TextField
-                  label=""
-                  placeholder="Add a task…"
-                  value={newTaskTitle}
-                  onChangeText={setNewTaskTitle}
-                  onSubmitEditing={handleAddTask}
-                  returnKeyType="done"
-                />
-              </View>
-              <Button accent={accentKey} onPress={handleAddTask} disabled={!newTaskTitle.trim()}>
-                Add
-              </Button>
-            </View>
-
-            {tasks.length === 0 ? (
-              <Text className="text-xs text-ink-faint">No tasks yet.</Text>
-            ) : (
-              <View className="gap-2">
-                {tasks.map((task) => {
-                  const dueDate = taskDueDate(task);
-                  const desc = taskDescription(task);
+              <View className="flex-row flex-wrap gap-2">
+                {PROJECT_STATUSES.map((status) => {
+                  const selected = projectStatus(entry) === status;
                   return (
-                    <View
-                      key={task.id}
-                      className="flex-row items-center justify-between rounded-md border border-border bg-surface p-3">
-                      <View className="flex-1 flex-row items-center gap-3">
-                        <Pressable
-                          onPress={() => handleToggleTask(task)}
-                          hitSlop={8}
-                          className={`h-5 w-5 items-center justify-center rounded border ${
-                            task.status === 'done'
-                              ? `${accentClasses.borderStrong} ${accentClasses.bgStrong}`
-                              : 'border-border bg-surface'
-                          }`}>
-                          {task.status === 'done' && <Text className="text-xs text-on-accent">✓</Text>}
-                        </Pressable>
-                        {/* The date chip is its own target, so it sits beside the title's
-                            press area rather than nested inside it. */}
-                        <View className="flex-1 gap-1">
-                          <Pressable onPress={() => setEditingTask(task)}>
-                            <Text
-                              className={`text-sm ${
-                                task.status === 'done' ? 'text-ink-faint line-through' : 'text-ink'
-                              }`}>
-                              {taskTitle(task)}
-                            </Text>
-                          </Pressable>
-                          <View className="gap-1">
-                            <DueDateChip
-                              dueDate={dueDate}
-                              overdue={isTaskOverdue(task)}
-                              onPress={() => setDueDateTarget(task)}
-                            />
-                            {desc !== '' && (
-                              <Pressable onPress={() => setEditingTask(task)}>
-                                <Text className="text-xs text-ink-faint" numberOfLines={1}>
-                                  {desc}
-                                </Text>
-                              </Pressable>
-                            )}
-                          </View>
-                        </View>
-                      </View>
-                      <Pressable onPress={() => setDeleteTaskTarget(task)} hitSlop={8}>
-                        <Text className="text-xs text-danger">Delete</Text>
-                      </Pressable>
-                    </View>
+                    <Pressable
+                      key={status}
+                      onPress={() => handleChangeStatus(status)}
+                      className={`rounded-md border px-3 py-2 ${
+                        selected ? `${accentClasses.border} ${accentClasses.bgSubtle}` : 'border-border bg-surface'
+                      }`}>
+                      <Text className={`text-sm ${selected ? accentClasses.text : 'text-ink-muted'}`}>
+                        {PROJECT_STATUS_LABELS[status]}
+                      </Text>
+                    </Pressable>
                   );
                 })}
               </View>
-            )}
-          </View>
-        </ScrollView>
+            </View>
+
+            <View className="flex-row gap-4">
+              <View className="flex-1 gap-2">
+                <Text className="text-sm font-medium text-ink-muted">Start date</Text>
+                <View className="flex-row gap-2">
+                  <Pressable
+                    onPress={() => setStartPickerOpen(true)}
+                    className="flex-1 rounded-md border border-border bg-surface px-3 py-2">
+                    <Text className="text-sm text-ink">
+                      {projectStartDate(entry) ? formatDateDisplay(projectStartDate(entry)!) : 'Not set'}
+                    </Text>
+                  </Pressable>
+                  {projectStartDate(entry) && (
+                    <Button variant="secondary" onPress={() => handleChangeStartDate(null)}>
+                      Clear
+                    </Button>
+                  )}
+                </View>
+              </View>
+
+              <View className="flex-1 gap-2">
+                <Text className="text-sm font-medium text-ink-muted">End date</Text>
+                <View className="flex-row gap-2">
+                  <Pressable
+                    onPress={() => setEndPickerOpen(true)}
+                    className="flex-1 rounded-md border border-border bg-surface px-3 py-2">
+                    <Text className="text-sm text-ink">
+                      {projectEndDate(entry) ? formatDateDisplay(projectEndDate(entry)!) : 'Not set'}
+                    </Text>
+                  </Pressable>
+                  {projectEndDate(entry) && (
+                    <Button variant="secondary" onPress={() => handleChangeEndDate(null)}>
+                      Clear
+                    </Button>
+                  )}
+                </View>
+              </View>
+            </View>
+
+            <View onLayout={rememberOffset('description')}>
+              <TextField
+                label="Description"
+                value={description}
+                onChangeText={setDescription}
+                onFocus={() => handleFieldFocus('description')}
+                onBlur={handleSaveDescription}
+                placeholder="Short description…"
+              />
+            </View>
+
+            <View onLayout={rememberOffset('notes')}>
+              <TextField
+                label="Notes"
+                value={notes}
+                onChangeText={setNotes}
+                onFocus={() => handleFieldFocus('notes')}
+                onBlur={handleSaveNotes}
+                placeholder="Notes…"
+                multiline
+                numberOfLines={6}
+                className="min-h-32"
+                textAlignVertical="top"
+              />
+            </View>
+
+            <View className="gap-2" onLayout={rememberOffset('todos')}>
+              <Text className="text-sm font-medium text-ink-muted">To-dos</Text>
+              <View className="flex-row items-end gap-2">
+                <View className="flex-1">
+                  <TextField
+                    label=""
+                    placeholder="Add a task…"
+                    value={newTaskTitle}
+                    onChangeText={setNewTaskTitle}
+                    onFocus={() => handleFieldFocus('todos')}
+                    onSubmitEditing={handleAddTask}
+                    returnKeyType="done"
+                  />
+                </View>
+                <Button accent={accentKey} onPress={handleAddTask} disabled={!newTaskTitle.trim()}>
+                  Add
+                </Button>
+              </View>
+
+              {tasks.length === 0 ? (
+                <Text className="text-xs text-ink-faint">No tasks yet.</Text>
+              ) : (
+                <View className="gap-2">
+                  {tasks.map((task) => {
+                    const dueDate = taskDueDate(task);
+                    const desc = taskDescription(task);
+                    return (
+                      <View
+                        key={task.id}
+                        className="flex-row items-center justify-between rounded-md border border-border bg-surface p-3">
+                        <View className="flex-1 flex-row items-center gap-3">
+                          <Pressable
+                            onPress={() => handleToggleTask(task)}
+                            hitSlop={8}
+                            className={`h-5 w-5 items-center justify-center rounded border ${
+                              task.status === 'done'
+                                ? `${accentClasses.borderStrong} ${accentClasses.bgStrong}`
+                                : 'border-border bg-surface'
+                            }`}>
+                            {task.status === 'done' && <Text className="text-xs text-on-accent">✓</Text>}
+                          </Pressable>
+                          {/* The date chip is its own target, so it sits beside the title's
+                              press area rather than nested inside it. */}
+                          <View className="flex-1 gap-1">
+                            <Pressable onPress={() => setEditingTask(task)}>
+                              <Text
+                                className={`text-sm ${
+                                  task.status === 'done' ? 'text-ink-faint line-through' : 'text-ink'
+                                }`}>
+                                {taskTitle(task)}
+                              </Text>
+                            </Pressable>
+                            <View className="gap-1">
+                              <DueDateChip
+                                dueDate={dueDate}
+                                overdue={isTaskOverdue(task)}
+                                onPress={() => setDueDateTarget(task)}
+                              />
+                              {desc !== '' && (
+                                <Pressable onPress={() => setEditingTask(task)}>
+                                  <Text className="text-xs text-ink-faint" numberOfLines={1}>
+                                    {desc}
+                                  </Text>
+                                </Pressable>
+                              )}
+                            </View>
+                          </View>
+                        </View>
+                        <Pressable onPress={() => setDeleteTaskTarget(task)} hitSlop={8}>
+                          <Text className="text-xs text-danger">Delete</Text>
+                        </Pressable>
+                      </View>
+                    );
+                  })}
+                </View>
+              )}
+            </View>
+          </ScrollView>
+        </KeyboardAvoidingView>
       )}
 
       {startPickerOpen && entry && (

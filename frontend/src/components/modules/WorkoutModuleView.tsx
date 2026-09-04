@@ -12,14 +12,28 @@ import {
   nextDayOrder,
   reorderDays,
 } from '@/lib/workoutDays';
+import {
+  describeTarget,
+  draftFromExercise,
+  exerciseFromDraft,
+  exerciseFromTemplate,
+  isSessionEntry,
+  rotationSessions,
+  sessionExercises,
+  sessionLabel,
+  templatePayloadFromDraft,
+  type ExerciseDraft,
+  type SessionExercise,
+} from '@/lib/workouts';
 import { useEffect, useState } from 'react';
-import { Pressable, ScrollView, Text, TextInput, View } from 'react-native';
+import { Pressable, ScrollView, Text, View } from 'react-native';
 import { Button } from '../ui/Button';
 import { ConfirmDialog, ConfirmDialogBody } from '../ui/ConfirmDialog';
 import { ErrorBanner } from '../ui/ErrorBanner';
 import { Modal } from '../ui/Modal';
 import { Spinner } from '../ui/Spinner';
-import { inputBaseClassName } from '../ui/TextField';
+import { CustomWorkoutForm } from './CustomWorkoutForm';
+import { ExerciseInputs } from './ExerciseInputs';
 import { ExerciseTemplateEditor } from './ExerciseTemplateEditor';
 import { ExerciseView } from './ExerciseView';
 
@@ -27,35 +41,18 @@ const MODULE_NAME = 'Daily Workout';
 const accentKey = getModuleAccentKey(MODULE_NAME);
 const accentClasses = moduleClassNames[accentKey];
 
-export interface SessionExercise {
-  title: string;
-  targetSets: number;
-  targetReps: number;
-  actualSets: number | null;
-  actualReps: number | null;
-  weight: number | null;
-}
-
 function isTemplate(entry: Entry): boolean {
   return entry.payload.kind === 'template';
 }
 
-function isSession(entry: Entry): boolean {
-  return entry.payload.kind === 'session';
-}
-
 function computeNextDay(entries: Entry[], days: string[], activeDays: string[]): string | null {
-  const doneSessions = entries.filter((e) => isSession(e) && e.status === 'done');
+  const doneSessions = rotationSessions(entries).filter((e) => e.status === 'done');
   const latest =
     doneSessions.length === 0
       ? null
       : doneSessions.reduce((a, b) => (new Date(a.updated_at) > new Date(b.updated_at) ? a : b));
   const lastDay = typeof latest?.payload.day === 'string' ? latest.payload.day : null;
   return nextDayInRotation(days, activeDays, lastDay);
-}
-
-function getSessionExercises(entry: Entry): SessionExercise[] {
-  return Array.isArray(entry.payload.exercises) ? (entry.payload.exercises as SessionExercise[]) : [];
 }
 
 interface WorkoutModuleViewProps {
@@ -74,15 +71,20 @@ export function WorkoutModuleView({ entries: entriesController }: WorkoutModuleV
   const [viewSessionTarget, setViewSessionTarget] = useState<Entry | null>(null);
   const [deleteTemplateTarget, setDeleteTemplateTarget] = useState<Entry | null>(null);
   const [deleteDayTarget, setDeleteDayTarget] = useState<string | null>(null);
+  const [customWorkoutOpen, setCustomWorkoutOpen] = useState(false);
 
   const templates = entries.filter(isTemplate);
-  const sessions = entries.filter(isSession);
+  const sessions = entries.filter(isSessionEntry);
   const activeSession = sessions.find((s) => s.status === 'active') ?? null;
+  // What the session was started with, kept alongside the edits: the drafts
+  // hold only what's been typed, and completing the workout has to write the
+  // template's targets back out with it.
+  const activeExercises = activeSession ? sessionExercises(activeSession) : [];
 
-  const [draftExercises, setDraftExercises] = useState<SessionExercise[]>([]);
+  const [draftExercises, setDraftExercises] = useState<ExerciseDraft[]>([]);
 
   useEffect(() => {
-    setDraftExercises(activeSession ? getSessionExercises(activeSession) : []);
+    setDraftExercises(activeSession ? sessionExercises(activeSession).map(draftFromExercise) : []);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [activeSession?.id, activeSession?.updated_at]);
 
@@ -110,8 +112,8 @@ export function WorkoutModuleView({ entries: entriesController }: WorkoutModuleV
     .filter((s) => s.status === 'done')
     .sort((a, b) => new Date(b.updated_at).getTime() - new Date(a.updated_at).getTime());
 
-  async function handleCreateTemplate(day: string, title: string, targetSets: number, targetReps: number) {
-    await create({ payload: { kind: 'template', day, title, targetSets, targetReps } });
+  async function handleCreateTemplate(day: string, draft: ExerciseDraft) {
+    await create({ payload: templatePayloadFromDraft(day, draft) });
   }
 
   async function handleDeleteTemplate() {
@@ -174,15 +176,9 @@ export function WorkoutModuleView({ entries: entriesController }: WorkoutModuleV
   async function handleStartWorkout() {
     if (!nextDay) return;
     setPageError(null);
-    const dayTemplates = templates.filter((t) => t.payload.day === nextDay);
-    const exercises: SessionExercise[] = dayTemplates.map((t) => ({
-      title: typeof t.payload.title === 'string' ? t.payload.title : 'Exercise',
-      targetSets: typeof t.payload.targetSets === 'number' ? t.payload.targetSets : 0,
-      targetReps: typeof t.payload.targetReps === 'number' ? t.payload.targetReps : 0,
-      actualSets: null,
-      actualReps: null,
-      weight: null,
-    }));
+    const exercises: SessionExercise[] = templates
+      .filter((t) => t.payload.day === nextDay)
+      .map(exerciseFromTemplate);
     try {
       await create({ status: 'active', payload: { kind: 'session', day: nextDay, exercises } });
     } catch (err) {
@@ -190,10 +186,19 @@ export function WorkoutModuleView({ entries: entriesController }: WorkoutModuleV
     }
   }
 
-  function updateDraft(index: number, field: 'actualSets' | 'actualReps' | 'weight', value: string) {
-    setDraftExercises((prev) =>
-      prev.map((ex, i) => (i === index ? { ...ex, [field]: value === '' ? null : Number(value) } : ex)),
-    );
+  /**
+   * A workout that never went through the rotation. It's logged straight to
+   * done — there's nothing left to fill in afterwards — and flagged `custom`,
+   * which keeps it out of the rotation's reckoning of what comes next while
+   * still counting as a workout for the day.
+   */
+  async function handleLogCustomWorkout(name: string, exercises: SessionExercise[]) {
+    await create({ status: 'done', payload: { kind: 'session', custom: true, day: name, exercises } });
+    setCustomWorkoutOpen(false);
+  }
+
+  function updateDraft(index: number, patch: Partial<ExerciseDraft>) {
+    setDraftExercises((prev) => prev.map((draft, i) => (i === index ? { ...draft, ...patch } : draft)));
   }
 
   async function handleCompleteWorkout() {
@@ -202,7 +207,10 @@ export function WorkoutModuleView({ entries: entriesController }: WorkoutModuleV
     try {
       await update(activeSession.id, {
         status: 'done',
-        payload: { ...activeSession.payload, exercises: draftExercises },
+        payload: {
+          ...activeSession.payload,
+          exercises: draftExercises.map((draft, index) => exerciseFromDraft(draft, activeExercises[index])),
+        },
       });
     } catch (err) {
       setPageError((err as Error).message ?? 'Something went wrong.');
@@ -246,11 +254,18 @@ export function WorkoutModuleView({ entries: entriesController }: WorkoutModuleV
 
   return (
     <View className="flex-1 bg-background p-4">
-      <View className="mb-4 flex-row items-center justify-between">
-        <Text className={`text-xl font-semibold ${accentClasses.text}`}>Workout</Text>
-        <Button variant="secondary" onPress={() => setTemplateEditorOpen(true)}>
-          Edit exercises
-        </Button>
+      <View className="mb-4 flex-row items-center justify-between gap-2">
+        <Text className={`shrink text-xl font-semibold ${accentClasses.text}`} numberOfLines={1}>
+          Workout
+        </Text>
+        <View className="flex-row gap-2">
+          <Button variant="secondary" onPress={() => setCustomWorkoutOpen(true)}>
+            Log workout
+          </Button>
+          <Button variant="secondary" onPress={() => setTemplateEditorOpen(true)}>
+            Edit exercises
+          </Button>
+        </View>
       </View>
       <ErrorBanner message={error} />
       <ErrorBanner message={pageError} />
@@ -261,49 +276,28 @@ export function WorkoutModuleView({ entries: entriesController }: WorkoutModuleV
           {activeSession ? (
             <View className="gap-3 rounded-md border border-border bg-surface p-3">
               <Text className="text-base font-semibold text-ink">
-                {String(activeSession.payload.day)} Day — in progress
+                {sessionLabel(activeSession)} — in progress
               </Text>
               {draftExercises.length === 0 ? (
                 <Text className="text-sm text-ink-muted">
                   No exercises defined for this day yet — add some via "Edit exercises".
                 </Text>
               ) : (
-                draftExercises.map((ex, index) => (
-                  <View key={index} className="gap-1 border-t border-border-subtle pt-2">
-                    <Text className="text-sm font-medium text-ink">
-                      {ex.title}{' '}
-                      <Text className="text-xs text-ink-muted">
-                        (target: {ex.targetSets}x{ex.targetReps})
+                draftExercises.map((draft, index) => {
+                  const source = activeExercises[index];
+                  const target = source ? describeTarget(source) : null;
+                  return (
+                    <View key={index} className="gap-1 border-t border-border-subtle pt-2">
+                      <Text className="text-sm font-medium text-ink">
+                        {draft.title}
+                        {target != null && (
+                          <Text className="text-xs text-ink-muted">{` (target: ${target})`}</Text>
+                        )}
                       </Text>
-                    </Text>
-                    <View className="flex-row gap-2">
-                      <TextInput
-                        className={`${inputBaseClassName} w-16 px-2 py-1.5 text-center`}
-                        placeholderTextColor="#626B7A"
-                        placeholder="Sets"
-                        keyboardType="numeric"
-                        value={ex.actualSets == null ? '' : String(ex.actualSets)}
-                        onChangeText={(text) => updateDraft(index, 'actualSets', text)}
-                      />
-                      <TextInput
-                        className={`${inputBaseClassName} w-16 px-2 py-1.5 text-center`}
-                        placeholderTextColor="#626B7A"
-                        placeholder="Reps"
-                        keyboardType="numeric"
-                        value={ex.actualReps == null ? '' : String(ex.actualReps)}
-                        onChangeText={(text) => updateDraft(index, 'actualReps', text)}
-                      />
-                      <TextInput
-                        className={`${inputBaseClassName} w-20 px-2 py-1.5 text-center`}
-                        placeholderTextColor="#626B7A"
-                        placeholder="Weight"
-                        keyboardType="numeric"
-                        value={ex.weight == null ? '' : String(ex.weight)}
-                        onChangeText={(text) => updateDraft(index, 'weight', text)}
-                      />
+                      <ExerciseInputs draft={draft} onChange={(patch) => updateDraft(index, patch)} />
                     </View>
-                  </View>
-                ))
+                  );
+                })
               )}
               <View className="flex-row justify-end gap-2 pt-2">
                 <Button variant="danger" onPress={() => setDeleteSessionTarget(activeSession)}>
@@ -339,7 +333,7 @@ export function WorkoutModuleView({ entries: entriesController }: WorkoutModuleV
                   className="flex-row items-center justify-between rounded-md border border-border bg-surface p-3 active:bg-surface-raised"
                   onPress={() => setViewSessionTarget(session)}>
                   <Text className="text-sm text-ink">
-                    {String(session.payload.day)} — {new Date(session.updated_at).toLocaleDateString()}
+                    {sessionLabel(session)} — {new Date(session.updated_at).toLocaleDateString()}
                   </Text>
                   <Pressable onPress={() => setDeleteSessionTarget(session)} hitSlop={8}>
                     <Text className="text-xs text-danger">Delete</Text>
@@ -370,6 +364,7 @@ export function WorkoutModuleView({ entries: entriesController }: WorkoutModuleV
                 onMoveDay={handleMoveDay}
                 onTogglePaused={handleTogglePaused}
                 onDeleteDay={(name) => setDeleteDayTarget(name)}
+                accent={accentKey}
               />
             </ScrollView>
             <View className="mt-4 flex-row justify-end">
@@ -389,21 +384,30 @@ export function WorkoutModuleView({ entries: entriesController }: WorkoutModuleV
           )}
         </Modal>
       )}
+      {customWorkoutOpen && (
+        <Modal title="Log a workout" onClose={() => setCustomWorkoutOpen(false)}>
+          <CustomWorkoutForm
+            onSubmit={handleLogCustomWorkout}
+            onCancel={() => setCustomWorkoutOpen(false)}
+            accent={accentKey}
+          />
+        </Modal>
+      )}
       {viewSessionTarget && (
         <ExerciseView
-          title={`${String(viewSessionTarget.payload.day)} Day — ${new Date(
+          title={`${sessionLabel(viewSessionTarget)} — ${new Date(
             viewSessionTarget.updated_at,
           ).toLocaleDateString()}`}
-          workout={getSessionExercises(viewSessionTarget)}
+          workout={sessionExercises(viewSessionTarget)}
           onCancel={() => setViewSessionTarget(null)}
         />
       )}
       {deleteSessionTarget && (
         <ConfirmDialog
           title={deleteSessionTarget.status === 'active' ? 'Discard workout' : 'Delete workout'}
-          message={`${deleteSessionTarget.status === 'active' ? 'Discard' : 'Delete'} this ${String(
-            deleteSessionTarget.payload.day,
-          )} Day workout?`}
+          message={`${deleteSessionTarget.status === 'active' ? 'Discard' : 'Delete'} this ${sessionLabel(
+            deleteSessionTarget,
+          )} workout?`}
           confirmLabel={deleteSessionTarget.status === 'active' ? 'Discard' : 'Delete'}
           onConfirm={handleDeleteSession}
           onCancel={() => setDeleteSessionTarget(null)}

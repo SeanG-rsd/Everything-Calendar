@@ -1,36 +1,37 @@
 import type { Entry } from '@/api/types';
 import { dayName, isDayPaused } from '@/lib/workoutDays';
-import { colors, moduleAccents } from '@/theme/colors';
+import {
+  describeTarget,
+  emptyDraft,
+  exerciseFromTemplate,
+  templateTitle,
+  toNumber,
+  type ExerciseDraft,
+} from '@/lib/workouts';
+import { colors, moduleAccents, type ModuleAccentKey } from '@/theme/colors';
 import Ionicons from '@expo/vector-icons/Ionicons';
 import { useState } from 'react';
 import { Pressable, Text, TextInput, View } from 'react-native';
 import { Button } from '../ui/Button';
 import { ErrorBanner } from '../ui/ErrorBanner';
 import { inputBaseClassName } from '../ui/TextField';
+import { ExerciseInputs, KindToggle } from './ExerciseInputs';
 
-interface ExerciseDraft {
-  title: string;
-  sets: string;
-  reps: string;
-}
-
-const EMPTY_DRAFT: ExerciseDraft = { title: '', sets: '3', reps: '8' };
+/** Sets and reps are what most strength exercises want; cardio starts blank. */
+const EMPTY_DRAFT: ExerciseDraft = emptyDraft({ sets: '3', reps: '8' });
 
 interface ExerciseTemplateEditorProps {
   /** The whole rotation in order, paused days included — they stay editable. */
   days: Entry[];
   templates: Entry[];
-  onCreateExercise: (day: string, title: string, targetSets: number, targetReps: number) => Promise<void>;
+  onCreateExercise: (day: string, draft: ExerciseDraft) => Promise<void>;
   onDeleteExercise: (entry: Entry) => void;
   onCreateDay: (name: string) => Promise<void>;
   /** Moves a workout one slot earlier (-1) or later (1) in the rotation. */
   onMoveDay: (name: string, direction: -1 | 1) => void;
   onTogglePaused: (name: string) => void;
   onDeleteDay: (name: string) => void;
-}
-
-function templateTitle(entry: Entry): string {
-  return typeof entry.payload.title === 'string' ? entry.payload.title : `Exercise #${entry.id}`;
+  accent: ModuleAccentKey;
 }
 
 export function ExerciseTemplateEditor({
@@ -42,6 +43,7 @@ export function ExerciseTemplateEditor({
   onMoveDay,
   onTogglePaused,
   onDeleteDay,
+  accent,
 }: ExerciseTemplateEditorProps) {
   const [drafts, setDrafts] = useState<Record<string, ExerciseDraft>>({});
   const [newDayName, setNewDayName] = useState('');
@@ -49,6 +51,10 @@ export function ExerciseTemplateEditor({
 
   function draftFor(day: string): ExerciseDraft {
     return drafts[day] ?? EMPTY_DRAFT;
+  }
+
+  function updateDraft(day: string, patch: Partial<ExerciseDraft>) {
+    setDrafts((prev) => ({ ...prev, [day]: { ...draftFor(day), ...patch } }));
   }
 
   async function handleAddDay() {
@@ -69,14 +75,23 @@ export function ExerciseTemplateEditor({
 
   async function handleAddExercise(day: string) {
     const draft = draftFor(day);
-    const sets = Number(draft.sets);
-    const reps = Number(draft.reps);
-    if (!draft.title.trim() || !Number.isFinite(sets) || sets <= 0 || !Number.isFinite(reps) || reps <= 0) {
+    if (!draft.title.trim()) {
+      setError('Give the exercise a name first.');
       return;
+    }
+    // Cardio needs no numbers at all — "go for a run" is a legitimate plan,
+    // and the distance and time get filled in when the workout is logged.
+    if (draft.exerciseKind === 'strength') {
+      const sets = toNumber(draft.sets);
+      const reps = toNumber(draft.reps);
+      if (sets == null || sets <= 0 || reps == null || reps <= 0) {
+        setError('A strength exercise needs sets and reps.');
+        return;
+      }
     }
     setError(null);
     try {
-      await onCreateExercise(day, draft.title.trim(), sets, reps);
+      await onCreateExercise(day, draft);
       setDrafts((prev) => ({ ...prev, [day]: EMPTY_DRAFT }));
     } catch (err) {
       setError((err as Error).message ?? 'Something went wrong.');
@@ -107,6 +122,7 @@ export function ExerciseTemplateEditor({
         days.map((dayEntry, index) => {
           const day = dayName(dayEntry);
           const paused = isDayPaused(dayEntry);
+          const draft = draftFor(day);
           return (
             <View key={day} className="gap-2">
               <View className="flex-row items-center justify-between">
@@ -147,54 +163,54 @@ export function ExerciseTemplateEditor({
               </View>
               {templates
                 .filter((t) => t.payload.day === day)
-                .map((t) => (
-                  <View
-                    key={t.id}
-                    className="flex-row items-center justify-between rounded-md border border-border bg-surface p-2">
-                    <Text className="flex-1 text-sm text-ink">
-                      {templateTitle(t)}{' '}
-                      <Text className="text-xs text-ink-muted">
-                        ({String(t.payload.targetSets)}x{String(t.payload.targetReps)})
+                .map((t) => {
+                  const target = describeTarget(exerciseFromTemplate(t));
+                  return (
+                    <View
+                      key={t.id}
+                      className="flex-row items-center justify-between rounded-md border border-border bg-surface p-2">
+                      <Text className="flex-1 text-sm text-ink">
+                        {templateTitle(t)}
+                        {target != null && <Text className="text-xs text-ink-muted">{` (${target})`}</Text>}
                       </Text>
-                    </Text>
-                    <Pressable onPress={() => onDeleteExercise(t)} hitSlop={8}>
-                      <Text className="text-xs text-danger">Delete</Text>
-                    </Pressable>
-                  </View>
-                ))}
-              <View className="flex-row gap-2">
+                      <Pressable onPress={() => onDeleteExercise(t)} hitSlop={8}>
+                        <Text className="text-xs text-danger">Delete</Text>
+                      </Pressable>
+                    </View>
+                  );
+                })}
+              {/* The name gets its own line: with a type toggle and up to five
+                  number fields alongside it, nothing else fits on one. */}
+              <View className="gap-2">
                 <TextInput
-                  className={`${inputBaseClassName} flex-1 px-3 py-2`}
+                  className={`${inputBaseClassName} px-3 py-2`}
                   placeholderTextColor="#626B7A"
                   placeholder="Exercise name"
-                  value={draftFor(day).title}
-                  onChangeText={(text) =>
-                    setDrafts((prev) => ({ ...prev, [day]: { ...draftFor(day), title: text } }))
-                  }
+                  value={draft.title}
+                  onChangeText={(text) => updateDraft(day, { title: text })}
                 />
-                <TextInput
-                  className={`${inputBaseClassName} w-14 px-2 py-2 text-center`}
-                  placeholderTextColor="#626B7A"
-                  placeholder="Sets"
-                  keyboardType="numeric"
-                  value={draftFor(day).sets}
-                  onChangeText={(text) =>
-                    setDrafts((prev) => ({ ...prev, [day]: { ...draftFor(day), sets: text } }))
-                  }
+                <View className="flex-row items-center justify-between gap-2">
+                  <KindToggle
+                    value={draft.exerciseKind}
+                    onChange={(kind) =>
+                      updateDraft(day, {
+                        exerciseKind: kind,
+                        // The 3x8 that suits a lift would read as "3 x" intervals
+                        // on the track, so each kind starts from its own default.
+                        ...(kind === 'cardio' ? { sets: '', reps: '' } : { sets: '3', reps: '8' }),
+                      })
+                    }
+                    accent={accent}
+                  />
+                  <Button variant="secondary" onPress={() => handleAddExercise(day)}>
+                    Add
+                  </Button>
+                </View>
+                <ExerciseInputs
+                  draft={draft}
+                  onChange={(patch) => updateDraft(day, patch)}
+                  mode="target"
                 />
-                <TextInput
-                  className={`${inputBaseClassName} w-14 px-2 py-2 text-center`}
-                  placeholderTextColor="#626B7A"
-                  placeholder="Reps"
-                  keyboardType="numeric"
-                  value={draftFor(day).reps}
-                  onChangeText={(text) =>
-                    setDrafts((prev) => ({ ...prev, [day]: { ...draftFor(day), reps: text } }))
-                  }
-                />
-                <Button variant="secondary" onPress={() => handleAddExercise(day)}>
-                  Add
-                </Button>
               </View>
             </View>
           );
