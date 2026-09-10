@@ -125,7 +125,8 @@ async function clearCompletedTodos(store: DataStore, moduleName: string): Promis
 
   const entries = await store.listEntries({ module_id: module.id, limit: ALL_ENTRIES_LIMIT });
   for (const entry of entries) {
-    if (entry.payload.kind === 'section') continue; // organizational, never itself completable
+    // Organizational, never itself completable — see isSectionEntry/isPrefsEntry in lib/tasks.ts.
+    if (entry.payload.kind === 'section' || entry.payload.kind === 'prefs') continue;
     if (entry.status === 'done' && !isToday(entry.updated_at)) {
       await store.deleteEntry(entry.id);
     }

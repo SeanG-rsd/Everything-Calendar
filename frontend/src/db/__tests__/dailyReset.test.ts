@@ -263,7 +263,7 @@ describe('resetStaleDailyProgress', () => {
     },
   );
 
-  it('never deletes a "section" entry in To-Dos/Homework, even if somehow marked done', async () => {
+  it('never deletes a "section" or "prefs" entry in To-Dos/Homework, even if somehow marked done', async () => {
     const clock = daysAgo(30);
     const store = createMemoryStore(() => clock);
     const todos = await store.insertModule({ name: 'To-Dos', category: 'list' });
@@ -272,10 +272,16 @@ describe('resetStaleDailyProgress', () => {
       status: 'done',
       payload: { kind: 'section', name: 'Errands' },
     });
+    const prefs = await store.insertEntry({
+      module_id: todos.id,
+      status: 'done',
+      payload: { kind: 'prefs', generalName: 'Everything else' },
+    });
 
     await resetStaleDailyProgress(store);
 
     expect(await store.getEntry(section.id)).not.toBeNull();
+    expect(await store.getEntry(prefs.id)).not.toBeNull();
   });
 
   it("deletes a Projects 'task' entry done on a previous day, but never a 'project' entry", async () => {

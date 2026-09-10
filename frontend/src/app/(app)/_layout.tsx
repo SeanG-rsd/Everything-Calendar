@@ -10,6 +10,7 @@ export default function AppLayout() {
           <Stack.Screen name="(tabs)" />
           <Stack.Screen name="tab-modal/[key]" options={{ presentation: 'fullScreenModal' }} />
           <Stack.Screen name="project/[id]" options={{ presentation: 'fullScreenModal' }} />
+          <Stack.Screen name="month" options={{ presentation: 'fullScreenModal' }} />
         </Stack>
       </TabPreferencesProvider>
     </ModulesProvider>

@@ -1,6 +1,8 @@
 import type { Entry } from '@/api/types';
-import { localDateKey } from './dates';
+import { isToday, localDateKey } from './dates';
+import { isGoalEntry, goalAmount } from './goals';
 import { isHistoryEntry } from './goalHistory';
+import { sumField } from './logTotals';
 
 export type HealthSection = 'diet' | 'water' | 'workout';
 
@@ -23,6 +25,43 @@ export interface TodayMet {
   diet: boolean;
   water: boolean;
   workout: boolean;
+}
+
+/** Every calendar day a workout session was finished on. */
+export function workoutDoneDates(workoutEntries: Entry[]): Set<string> {
+  return new Set(
+    workoutEntries
+      .filter((entry) => entry.payload.kind === 'session' && entry.status === 'done')
+      .map((entry) => localDateKey(new Date(entry.updated_at))),
+  );
+}
+
+/** Today's logged total for a Diet/Water-shaped module, against its goal entry. */
+function goalMetToday(entries: Entry[], field: string): boolean {
+  const goal = goalAmount(entries);
+  if (goal == null) return false;
+  const loggedToday = entries.filter(
+    (entry) => !isGoalEntry(entry) && !isHistoryEntry(entry) && isToday(entry.created_at),
+  );
+  return sumField(loggedToday, field) >= goal;
+}
+
+/**
+ * The day in progress, which no snapshot covers yet — read live from the
+ * modules' own entries instead. Both the weekly bar and the month grid go
+ * through here so they can't disagree about today.
+ */
+export function todayHealthMet(
+  dietEntries: Entry[],
+  waterEntries: Entry[],
+  doneDates: Set<string>,
+  now: Date = new Date(),
+): TodayMet {
+  return {
+    diet: goalMetToday(dietEntries, 'calories'),
+    water: goalMetToday(waterEntries, 'amountMl'),
+    workout: doneDates.has(localDateKey(now)),
+  };
 }
 
 /**

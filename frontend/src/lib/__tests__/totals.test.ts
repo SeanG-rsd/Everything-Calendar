@@ -1,5 +1,5 @@
 import type { Entry } from '@/api/types';
-import { metricProgress } from '../totals';
+import { metricProgress, overallProgress } from '../totals';
 
 function makeEntry(payload: Record<string, unknown>): Entry {
   return {
@@ -24,5 +24,18 @@ describe('metricProgress', () => {
     expect(metricProgress(makeEntry({ target: 10 }))).toBe(0);
     expect(metricProgress(makeEntry({ target: 0, current: 5 }))).toBe(0);
     expect(metricProgress(makeEntry({ target: -10, current: 5 }))).toBe(0);
+  });
+});
+
+describe('overallProgress', () => {
+  it('averages the metrics', () => {
+    expect(
+      overallProgress([makeEntry({ target: 10, current: 5 }), makeEntry({ target: 4, current: 4 })]),
+    ).toBe(0.75);
+  });
+
+  it('is null with no metrics at all, which is not the same as 0%', () => {
+    expect(overallProgress([])).toBeNull();
+    expect(overallProgress([makeEntry({ target: 10, current: 0 })])).toBe(0);
   });
 });

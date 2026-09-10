@@ -19,6 +19,35 @@ export interface DayProgress {
   progress: number | null;
 }
 
+/** A module's finalized progress per calendar day, keyed by 'YYYY-MM-DD'. */
+export function historyProgressByDate(entries: Entry[]): Map<string, number> {
+  const byDate = new Map<string, number>();
+  for (const entry of entries) {
+    if (!isHistoryEntry(entry)) continue;
+    const date = entry.payload.date;
+    const progress = entry.payload.progress;
+    if (typeof date === 'string' && typeof progress === 'number') {
+      byDate.set(date, progress);
+    }
+  }
+  return byDate;
+}
+
+export type ProgressBucket = 'none' | 'red' | 'orange' | 'yellow' | 'green';
+
+/**
+ * How a day's progress is coloured, shared by the weekly bar's dot
+ * (components/ui/WeeklyProgressBar.tsx) and the month grid's centre dot
+ * (components/ui/DayRing.tsx) so the two can never drift apart.
+ */
+export function progressBucket(progress: number | null): ProgressBucket {
+  if (progress === null) return 'none';
+  if (progress < 0.25) return 'red';
+  if (progress < 0.5) return 'orange';
+  if (progress < 0.8) return 'yellow';
+  return 'green';
+}
+
 /**
  * The last 7 calendar days ending today, oldest first. Today never reads
  * from history (dailyReset only snapshots a day once it's over) — its value
@@ -30,15 +59,7 @@ export function lastSevenDays(
   todayProgress: number | null,
   now: Date = new Date(),
 ): DayProgress[] {
-  const progressByDate = new Map<string, number>();
-  for (const entry of historyEntries) {
-    if (!isHistoryEntry(entry)) continue;
-    const date = entry.payload.date;
-    const progress = entry.payload.progress;
-    if (typeof date === 'string' && typeof progress === 'number') {
-      progressByDate.set(date, progress);
-    }
-  }
+  const progressByDate = historyProgressByDate(historyEntries);
 
   const days: DayProgress[] = [];
   for (let offset = 6; offset >= 0; offset--) {

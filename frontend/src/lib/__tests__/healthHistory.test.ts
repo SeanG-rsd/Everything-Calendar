@@ -1,6 +1,6 @@
 import type { Entry } from '@/api/types';
 import { localDateKey } from '../dates';
-import { lastSevenDaysHealth } from '../healthHistory';
+import { lastSevenDaysHealth, todayHealthMet, workoutDoneDates } from '../healthHistory';
 
 function makeEntry(id: number, payload: Record<string, unknown>): Entry {
   return {
@@ -75,5 +75,55 @@ describe('lastSevenDaysHealth', () => {
     );
 
     expect(days[6]).toMatchObject({ diet: false, water: true, workout: false });
+  });
+});
+
+function loggedToday(id: number, payload: Record<string, unknown>): Entry {
+  return { ...makeEntry(id, payload), created_at: new Date().toISOString() };
+}
+
+describe('workoutDoneDates', () => {
+  it('collects the dates finished sessions were last touched on', () => {
+    const done = {
+      ...makeEntry(1, { kind: 'session' }),
+      status: 'done',
+      updated_at: new Date(2026, 7, 10, 18, 30).toISOString(),
+    };
+    const unfinished = { ...makeEntry(2, { kind: 'session' }), updated_at: done.updated_at };
+    const notASession = { ...makeEntry(3, { kind: 'template' }), status: 'done' };
+
+    expect(workoutDoneDates([done, unfinished, notASession])).toEqual(new Set(['2026-08-10']));
+  });
+});
+
+describe('todayHealthMet', () => {
+  const now = new Date(2026, 7, 10);
+
+  it('counts a section as met once today’s logged total reaches the goal', () => {
+    const diet = [
+      makeEntry(1, { kind: 'goal', amount: 2000 }),
+      loggedToday(2, { calories: 1200 }),
+      loggedToday(3, { calories: 900 }),
+    ];
+    const water = [makeEntry(4, { kind: 'goal', amount: 2000 }), loggedToday(5, { amountMl: 500 })];
+
+    expect(todayHealthMet(diet, water, new Set(['2026-08-10']), now)).toEqual({
+      diet: true,
+      water: false,
+      workout: true,
+    });
+  });
+
+  it('is never met without a goal to measure against', () => {
+    expect(todayHealthMet([loggedToday(1, { calories: 9000 })], [], new Set(), now).diet).toBe(false);
+  });
+
+  it('ignores totals logged on an earlier day', () => {
+    const diet = [
+      makeEntry(1, { kind: 'goal', amount: 100 }),
+      makeEntry(2, { calories: 500 }), // created_at is 2026-01-01
+    ];
+
+    expect(todayHealthMet(diet, [], new Set(), now).diet).toBe(false);
   });
 });

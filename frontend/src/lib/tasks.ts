@@ -64,3 +64,48 @@ export function compareTasks(a: Entry, b: Entry): number {
 
   return a.id - b.id;
 }
+
+/**
+ * What a section header's badge shows. `open` is what's actually left to do;
+ * `total` includes the ones already checked off, which stay visible for the
+ * rest of the day they were finished on (see db/dailyReset.ts).
+ */
+export function taskCounts(tasks: Entry[]): { open: number; total: number } {
+  return {
+    open: tasks.filter((task) => task.status !== 'done').length,
+    total: tasks.length,
+  };
+}
+
+/** "5" while everything's still open, "2/5" once some of them are done. */
+export function taskCountLabel(tasks: Entry[]): string {
+  const { open, total } = taskCounts(tasks);
+  return open === total ? String(total) : `${open}/${total}`;
+}
+
+/** Collapsed state lives on the section entry itself, so it survives leaving the tab. */
+export function isSectionCollapsed(entry: Entry): boolean {
+  return entry.payload.collapsed === true;
+}
+
+/**
+ * The catch-all group at the foot of a sectioned list holds whatever is in no
+ * section, so unlike a real section it has no entry of its own to carry a name
+ * or a collapsed flag. A single `kind: 'prefs'` entry per module holds those
+ * instead, written the first time either one is changed — which is what lets
+ * the group be renamed like any other rather than being stuck as "General".
+ */
+export function isPrefsEntry(entry: Entry): boolean {
+  return entry.payload.kind === 'prefs';
+}
+
+export const DEFAULT_GENERAL_NAME = 'General';
+
+export function generalName(prefs: Entry | null): string {
+  const name = prefs?.payload.generalName;
+  return typeof name === 'string' && name.trim() ? name : DEFAULT_GENERAL_NAME;
+}
+
+export function isGeneralCollapsed(prefs: Entry | null): boolean {
+  return prefs?.payload.generalCollapsed === true;
+}

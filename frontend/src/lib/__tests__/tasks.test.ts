@@ -1,6 +1,18 @@
 import type { Entry } from '@/api/types';
 import { todayIso } from '../date';
-import { compareTasks, dueDateProximity, isTaskOverdue, taskDueDate, taskPriority } from '../tasks';
+import {
+  compareTasks,
+  dueDateProximity,
+  generalName,
+  isGeneralCollapsed,
+  isPrefsEntry,
+  isSectionCollapsed,
+  isTaskOverdue,
+  taskCountLabel,
+  taskCounts,
+  taskDueDate,
+  taskPriority,
+} from '../tasks';
 
 function makeEntry(id: number, payload: Record<string, unknown>, status = 'active'): Entry {
   return {
@@ -81,5 +93,53 @@ describe('compareTasks', () => {
     const a = makeEntry(2, {});
     const b = makeEntry(1, {});
     expect([a, b].sort(compareTasks)).toEqual([b, a]);
+  });
+});
+
+describe('taskCounts / taskCountLabel', () => {
+  const tasks = [
+    makeEntry(1, { title: 'a' }),
+    makeEntry(2, { title: 'b' }, 'done'),
+    makeEntry(3, { title: 'c' }),
+  ];
+
+  it('counts open tasks apart from the total', () => {
+    expect(taskCounts(tasks)).toEqual({ open: 2, total: 3 });
+    expect(taskCounts([])).toEqual({ open: 0, total: 0 });
+  });
+
+  it('labels a section with just the total until something is done', () => {
+    expect(taskCountLabel([makeEntry(1, {}), makeEntry(2, {})])).toBe('2');
+    expect(taskCountLabel(tasks)).toBe('2/3');
+    expect(taskCountLabel([makeEntry(1, {}, 'done')])).toBe('0/1');
+  });
+});
+
+describe('isSectionCollapsed', () => {
+  it('is true only for an explicit collapsed flag', () => {
+    expect(isSectionCollapsed(makeEntry(1, { kind: 'section', collapsed: true }))).toBe(true);
+    expect(isSectionCollapsed(makeEntry(2, { kind: 'section', collapsed: false }))).toBe(false);
+    expect(isSectionCollapsed(makeEntry(3, { kind: 'section' }))).toBe(false);
+  });
+});
+
+describe('the General group prefs', () => {
+  it('picks the prefs entry out of a module, not a section or a task', () => {
+    expect(isPrefsEntry(makeEntry(1, { kind: 'prefs' }))).toBe(true);
+    expect(isPrefsEntry(makeEntry(2, { kind: 'section', name: 'Math' }))).toBe(false);
+    expect(isPrefsEntry(makeEntry(3, { title: 'Buy milk' }))).toBe(false);
+  });
+
+  it('falls back to "General" until the group has been given a name', () => {
+    expect(generalName(null)).toBe('General');
+    expect(generalName(makeEntry(1, { kind: 'prefs' }))).toBe('General');
+    expect(generalName(makeEntry(2, { kind: 'prefs', generalName: '  ' }))).toBe('General');
+    expect(generalName(makeEntry(3, { kind: 'prefs', generalName: 'Errands' }))).toBe('Errands');
+  });
+
+  it('is expanded until collapsed', () => {
+    expect(isGeneralCollapsed(null)).toBe(false);
+    expect(isGeneralCollapsed(makeEntry(1, { kind: 'prefs' }))).toBe(false);
+    expect(isGeneralCollapsed(makeEntry(2, { kind: 'prefs', generalCollapsed: true }))).toBe(true);
   });
 });

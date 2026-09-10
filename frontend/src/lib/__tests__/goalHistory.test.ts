@@ -1,5 +1,5 @@
 import type { Entry } from '@/api/types';
-import { isHistoryEntry, lastSevenDays } from '../goalHistory';
+import { historyProgressByDate, isHistoryEntry, lastSevenDays, progressBucket } from '../goalHistory';
 import { localDateKey } from '../dates';
 
 function makeEntry(id: number, payload: Record<string, unknown>): Entry {
@@ -83,5 +83,33 @@ describe('lastSevenDays', () => {
     const days = lastSevenDays(history, 0.5, now);
     const day = days.find((d) => d.date === someDate)!;
     expect(day.progress).toBe(0.6);
+  });
+});
+
+describe('historyProgressByDate', () => {
+  it('keys each snapshot by its date, skipping anything malformed', () => {
+    const byDate = historyProgressByDate([
+      makeEntry(1, { kind: 'history', date: '2026-08-01', progress: 0.5 }),
+      makeEntry(2, { kind: 'history', date: '2026-08-02', progress: 'lots' }),
+      makeEntry(3, { kind: 'history', progress: 1 }),
+      makeEntry(4, { title: 'not a snapshot' }),
+    ]);
+
+    expect(byDate.get('2026-08-01')).toBe(0.5);
+    expect(byDate.size).toBe(1);
+  });
+});
+
+describe('progressBucket', () => {
+  it('buckets progress the way both bars colour it', () => {
+    expect(progressBucket(null)).toBe('none');
+    expect(progressBucket(0)).toBe('red');
+    expect(progressBucket(0.24)).toBe('red');
+    expect(progressBucket(0.25)).toBe('orange');
+    expect(progressBucket(0.49)).toBe('orange');
+    expect(progressBucket(0.5)).toBe('yellow');
+    expect(progressBucket(0.79)).toBe('yellow');
+    expect(progressBucket(0.8)).toBe('green');
+    expect(progressBucket(1)).toBe('green');
   });
 });

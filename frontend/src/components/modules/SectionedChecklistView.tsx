@@ -1,19 +1,33 @@
 import type { Entry } from '@/api/types';
 import { useEntries } from '@/hooks/useEntries';
-import { compareTasks, isTaskOverdue, taskDueDate, taskPriority, taskTitle, PRIORITY_LABELS } from '@/lib/tasks';
+import {
+  compareTasks,
+  generalName,
+  isGeneralCollapsed,
+  isPrefsEntry,
+  isSectionCollapsed,
+  isTaskOverdue,
+  taskCountLabel,
+  taskDueDate,
+  taskPriority,
+  taskTitle,
+} from '@/lib/tasks';
 import { useModulesContext } from '@/modules/ModulesContext';
+import { colors } from '@/theme/colors';
 import { BOTTOM_NAV_CLEARANCE } from '@/theme/layout';
 import { getModuleAccentKey } from '@/theme/moduleAccent';
 import { moduleClassNames } from '@/theme/moduleClassNames';
-import { priorityClassNames } from '@/theme/priorityClassNames';
+import Ionicons from '@expo/vector-icons/Ionicons';
 import { useState } from 'react';
 import { Pressable, SectionList, Text, View } from 'react-native';
 import { Button } from '../ui/Button';
 import { ConfirmDialog } from '../ui/ConfirmDialog';
 import { DueDateChip } from '../ui/DueDateChip';
 import { DueDatePicker } from '../ui/DueDatePicker';
+import { EditableText } from '../ui/EditableText';
 import { ErrorBanner } from '../ui/ErrorBanner';
 import { Modal } from '../ui/Modal';
+import { PriorityChip } from '../ui/PriorityChip';
 import { Spinner } from '../ui/Spinner';
 import { TextField } from '../ui/TextField';
 import { TaskEditForm, type TaskEditValues } from './TaskEditForm';
@@ -26,6 +40,10 @@ interface Group {
   key: string;
   title: string;
   sectionEntry: Entry | null;
+  collapsed: boolean;
+  /** Every task in the group, collapsed or not — what the header counts. */
+  tasks: Entry[];
+  /** The rows SectionList actually renders: empty while collapsed. */
   data: Entry[];
 }
 
@@ -76,32 +94,73 @@ export function SectionedChecklistView({ moduleName }: SectionedChecklistViewPro
   }
 
   const sectionEntries = entries.filter(isSectionEntry);
-  const taskEntries = entries.filter((entry) => !isSectionEntry(entry));
+  const taskEntries = entries.filter((entry) => !isSectionEntry(entry) && !isPrefsEntry(entry));
+  const prefs = entries.find(isPrefsEntry) ?? null;
+
+  function toGroup(
+    key: string,
+    title: string,
+    sectionEntry: Entry | null,
+    tasks: Entry[],
+    collapsed: boolean,
+  ): Group {
+    const sorted = [...tasks].sort(compareTasks);
+    return { key, title, sectionEntry, collapsed, tasks: sorted, data: collapsed ? [] : sorted };
+  }
 
   const groups: Group[] = [
-    ...sectionEntries.map((sec) => ({
-      key: `section-${sec.id}`,
-      title: getSectionName(sec),
-      sectionEntry: sec,
-      data: taskEntries.filter((task) => task.payload.sectionId === sec.id).sort(compareTasks),
-    })),
-    {
-      key: 'general',
-      title: 'General',
-      sectionEntry: null,
-      data: taskEntries.filter((task) => task.payload.sectionId == null).sort(compareTasks),
-    },
+    ...sectionEntries.map((sec) =>
+      toGroup(
+        `section-${sec.id}`,
+        getSectionName(sec),
+        sec,
+        taskEntries.filter((task) => task.payload.sectionId === sec.id),
+        isSectionCollapsed(sec),
+      ),
+    ),
+    toGroup(
+      'general',
+      generalName(prefs),
+      null,
+      taskEntries.filter((task) => task.payload.sectionId == null),
+      isGeneralCollapsed(prefs),
+    ),
   ];
 
   async function handleCreateSection() {
-    if (!newSectionName.trim()) return;
+    const name = newSectionName.trim();
+    if (!name) return;
     setSectionFormError(null);
     try {
-      await create({ payload: { kind: 'section', name: newSectionName.trim() } });
+      await create({ payload: { kind: 'section', name } });
       setNewSectionName('');
       setSectionFormOpen(false);
     } catch (err) {
       setSectionFormError((err as Error).message ?? 'Something went wrong.');
+    }
+  }
+
+  /** Renames come straight from the row — see components/ui/EditableText.tsx. */
+  async function handleRename(entry: Entry, field: 'title' | 'name', value: string) {
+    setPageError(null);
+    try {
+      await update(entry.id, { payload: { ...entry.payload, [field]: value } });
+    } catch (err) {
+      setPageError((err as Error).message ?? 'Something went wrong.');
+    }
+  }
+
+  /** The General group's name and collapsed state, on an entry made when first needed. */
+  async function savePrefs(patch: Record<string, unknown>) {
+    setPageError(null);
+    try {
+      if (prefs) {
+        await update(prefs.id, { payload: { ...prefs.payload, ...patch } });
+      } else {
+        await create({ payload: { kind: 'prefs', ...patch } });
+      }
+    } catch (err) {
+      setPageError((err as Error).message ?? 'Something went wrong.');
     }
   }
 
@@ -117,6 +176,20 @@ export function SectionedChecklistView({ moduleName }: SectionedChecklistViewPro
         },
       });
       setDraftTitles((prev) => ({ ...prev, [group.key]: '' }));
+    } catch (err) {
+      setPageError((err as Error).message ?? 'Something went wrong.');
+    }
+  }
+
+  async function handleToggleCollapsed(group: Group) {
+    if (!group.sectionEntry) {
+      await savePrefs({ generalCollapsed: !group.collapsed });
+      return;
+    }
+    const section = group.sectionEntry;
+    setPageError(null);
+    try {
+      await update(section.id, { payload: { ...section.payload, collapsed: !group.collapsed } });
     } catch (err) {
       setPageError((err as Error).message ?? 'Something went wrong.');
     }
@@ -198,41 +271,84 @@ export function SectionedChecklistView({ moduleName }: SectionedChecklistViewPro
           keyExtractor={(item) => String(item.id)}
           contentContainerClassName={`gap-2 ${BOTTOM_NAV_CLEARANCE}`}
           stickySectionHeadersEnabled={false}
-          renderSectionHeader={({ section: group }) => (
-            <View className="mb-2 mt-3 gap-2 bg-background">
-              <View className="flex-row items-center justify-between">
-                <Text className="text-sm font-semibold text-ink-muted">{group.title}</Text>
-                {group.sectionEntry && (
-                  <Pressable onPress={() => setDeleteSectionTarget(group.sectionEntry)} hitSlop={8}>
-                    <Text className="text-xs text-danger">Delete section</Text>
+          /* Without this, the first tap anywhere while a name is being edited is
+             spent dismissing the keyboard instead of hitting what was tapped. */
+          keyboardShouldPersistTaps="handled"
+          renderSectionHeader={({ section: group }) => {
+            const section = group.sectionEntry;
+            return (
+              <View className="mb-2 mt-3 gap-2 bg-background">
+                {/* The title is the section's name, tapped to rename it, so collapsing
+                    belongs to what's on either side of it: the chevron and the count. */}
+                <View className="flex-row items-center gap-2">
+                  <Pressable
+                    onPress={() => handleToggleCollapsed(group)}
+                    hitSlop={8}
+                    className="py-1">
+                    <Ionicons
+                      name={group.collapsed ? 'chevron-forward-outline' : 'chevron-down-outline'}
+                      size={14}
+                      color={colors.inkFaint}
+                    />
                   </Pressable>
+                  <View className="flex-1">
+                    <EditableText
+                      value={group.title}
+                      onSubmit={(name) =>
+                        section
+                          ? handleRename(section, 'name', name)
+                          : savePrefs({ generalName: name })
+                      }
+                      className="text-sm font-semibold text-ink-muted"
+                      numberOfLines={1}
+                    />
+                  </View>
+                  {group.tasks.length > 0 && (
+                    <Pressable
+                      onPress={() => handleToggleCollapsed(group)}
+                      hitSlop={8}
+                      className="rounded-full bg-surface-raised px-2 py-0.5">
+                      <Text className="text-xs font-medium text-ink-muted">
+                        {taskCountLabel(group.tasks)}
+                      </Text>
+                    </Pressable>
+                  )}
+                  {section && (
+                    <Pressable onPress={() => setDeleteSectionTarget(section)} hitSlop={8}>
+                      <Text className="text-xs text-danger">Delete section</Text>
+                    </Pressable>
+                  )}
+                </View>
+                {!group.collapsed && (
+                  <>
+                    <View className="flex-row items-end gap-2">
+                      <View className="flex-1">
+                        <TextField
+                          label=""
+                          placeholder="Add a task…"
+                          value={draftTitles[group.key] ?? ''}
+                          onChangeText={(text) =>
+                            setDraftTitles((prev) => ({ ...prev, [group.key]: text }))
+                          }
+                          onSubmitEditing={() => handleAddTask(group)}
+                          returnKeyType="done"
+                        />
+                      </View>
+                      <Button
+                        variant="secondary"
+                        onPress={() => handleAddTask(group)}
+                        disabled={!(draftTitles[group.key] ?? '').trim()}>
+                        Add
+                      </Button>
+                    </View>
+                    {group.tasks.length === 0 && (
+                      <Text className="text-xs text-ink-faint">No tasks yet.</Text>
+                    )}
+                  </>
                 )}
               </View>
-              <View className="flex-row items-end gap-2">
-                <View className="flex-1">
-                  <TextField
-                    label=""
-                    placeholder="Add a task…"
-                    value={draftTitles[group.key] ?? ''}
-                    onChangeText={(text) =>
-                      setDraftTitles((prev) => ({ ...prev, [group.key]: text }))
-                    }
-                    onSubmitEditing={() => handleAddTask(group)}
-                    returnKeyType="done"
-                  />
-                </View>
-                <Button
-                  variant="secondary"
-                  onPress={() => handleAddTask(group)}
-                  disabled={!(draftTitles[group.key] ?? '').trim()}>
-                  Add
-                </Button>
-              </View>
-              {group.data.length === 0 && (
-                <Text className="text-xs text-ink-faint">No tasks yet.</Text>
-              )}
-            </View>
-          )}
+            );
+          }}
           renderItem={({ item }) => {
             const priority = taskPriority(item);
             const dueDate = taskDueDate(item);
@@ -250,25 +366,18 @@ export function SectionedChecklistView({ moduleName }: SectionedChecklistViewPro
                     }`}>
                     {item.status === 'done' && <Text className="text-xs text-on-accent">✓</Text>}
                   </Pressable>
-                  {/* The date chip is its own target, so it sits beside the title's
-                      press area rather than nested inside it. */}
+                  {/* The chips are each their own target, so they sit beside the
+                      title's press area rather than nested inside it. */}
                   <View className="flex-1 gap-1">
-                    <Pressable onPress={() => setEditingTask(item)}>
-                      <Text
-                        className={`text-sm ${
-                          item.status === 'done' ? 'text-ink-faint line-through' : 'text-ink'
-                        }`}>
-                        {taskTitle(item)}
-                      </Text>
-                    </Pressable>
+                    <EditableText
+                      value={taskTitle(item)}
+                      onSubmit={(title) => handleRename(item, 'title', title)}
+                      className={`text-sm ${
+                        item.status === 'done' ? 'text-ink-faint line-through' : 'text-ink'
+                      }`}
+                    />
                     <View className="flex-row items-center gap-2">
-                      {priority && (
-                        <View className={`rounded px-1.5 py-0.5 ${priorityClassNames[priority].bg}`}>
-                          <Text className={`text-xs ${priorityClassNames[priority].text}`}>
-                            {PRIORITY_LABELS[priority]}
-                          </Text>
-                        </View>
-                      )}
+                      <PriorityChip priority={priority} onPress={() => setEditingTask(item)} />
                       <DueDateChip
                         dueDate={dueDate}
                         overdue={overdue}
@@ -295,12 +404,17 @@ export function SectionedChecklistView({ moduleName }: SectionedChecklistViewPro
               onChangeText={setNewSectionName}
               placeholder="e.g. Math"
               autoFocus
+              returnKeyType="done"
+              onSubmitEditing={handleCreateSection}
             />
             <View className="flex-row justify-end gap-2">
               <Button variant="secondary" onPress={() => setSectionFormOpen(false)}>
                 Cancel
               </Button>
-              <Button accent={accentKey} onPress={handleCreateSection} disabled={!newSectionName.trim()}>
+              <Button
+                accent={accentKey}
+                onPress={handleCreateSection}
+                disabled={!newSectionName.trim()}>
                 Create
               </Button>
             </View>

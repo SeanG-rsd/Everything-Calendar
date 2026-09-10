@@ -1,11 +1,12 @@
 import type { Entry } from '@/api/types';
 import { useEntries } from '@/hooks/useEntries';
 import { isHistoryEntry, lastSevenDays } from '@/lib/goalHistory';
-import { metricProgress } from '@/lib/totals';
+import { metricProgress, overallProgress } from '@/lib/totals';
 import { useModulesContext } from '@/modules/ModulesContext';
 import { BOTTOM_NAV_CLEARANCE } from '@/theme/layout';
 import { getModuleAccentKey } from '@/theme/moduleAccent';
 import { moduleClassNames } from '@/theme/moduleClassNames';
+import { useRouter } from 'expo-router';
 import { useState } from 'react';
 import { FlatList, Pressable, Text, View } from 'react-native';
 import { Button } from '../ui/Button';
@@ -45,6 +46,7 @@ export function TotalsModuleView({ moduleName }: TotalsModuleViewProps) {
   const [formError, setFormError] = useState<string | null>(null);
   const [pageError, setPageError] = useState<string | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<Entry | null>(null);
+  const router = useRouter();
 
   if (modulesLoading) {
     return (
@@ -63,14 +65,8 @@ export function TotalsModuleView({ moduleName }: TotalsModuleViewProps) {
   }
 
   const metricEntries = entries.filter((entry) => !isHistoryEntry(entry));
-  const overallProgress =
-    metricEntries.length === 0
-      ? 0
-      : metricEntries.reduce((sum, entry) => sum + metricProgress(entry), 0) / metricEntries.length;
-  const weekDays =
-    moduleName === 'Daily Goals'
-      ? lastSevenDays(entries, metricEntries.length === 0 ? null : overallProgress)
-      : null;
+  const overall = overallProgress(metricEntries);
+  const weekDays = moduleName === 'Daily Goals' ? lastSevenDays(entries, overall) : null;
 
   function openCreate() {
     setEditingEntry(null);
@@ -122,7 +118,7 @@ export function TotalsModuleView({ moduleName }: TotalsModuleViewProps) {
 
   return (
     <View className="flex-1 bg-background p-4">
-      {weekDays && <WeeklyProgressBar days={weekDays} />}
+      {weekDays && <WeeklyProgressBar days={weekDays} onPress={() => router.push('/month')} />}
       <View className="mb-4 flex-row items-center justify-between">
         <Text className={`text-xl font-semibold ${accentClasses.text}`}>{moduleName}</Text>
         <Button accent={accentKey} onPress={openCreate}>
@@ -130,7 +126,7 @@ export function TotalsModuleView({ moduleName }: TotalsModuleViewProps) {
         </Button>
       </View>
       <View className="mb-4 items-center">
-        <ProgressRing progress={overallProgress} label="today" accent={accentKey} />
+        <ProgressRing progress={overall ?? 0} label="today" accent={accentKey} />
       </View>
       <ErrorBanner message={error} />
       <ErrorBanner message={pageError} />
