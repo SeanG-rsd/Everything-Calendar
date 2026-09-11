@@ -37,6 +37,7 @@ import { CustomWorkoutForm } from './CustomWorkoutForm';
 import { ExerciseInputs } from './ExerciseInputs';
 import { ExerciseTemplateEditor } from './ExerciseTemplateEditor';
 import { ExerciseView } from './ExerciseView';
+import { WorkoutPicker } from './WorkoutPicker';
 
 const MODULE_NAME = 'Daily Workout';
 const accentKey = getModuleAccentKey(MODULE_NAME);
@@ -73,6 +74,7 @@ export function WorkoutModuleView({ entries: entriesController }: WorkoutModuleV
   const [deleteTemplateTarget, setDeleteTemplateTarget] = useState<Entry | null>(null);
   const [deleteDayTarget, setDeleteDayTarget] = useState<string | null>(null);
   const [customWorkoutOpen, setCustomWorkoutOpen] = useState(false);
+  const [workoutPickerOpen, setWorkoutPickerOpen] = useState(false);
 
   const templates = entries.filter(isTemplate);
   const sessions = entries.filter(isSessionEntry);
@@ -174,14 +176,23 @@ export function WorkoutModuleView({ entries: entriesController }: WorkoutModuleV
     }
   }
 
-  async function handleStartWorkout() {
-    if (!nextDay) return;
+  /**
+   * Starts `day` from its template. Anything other than the suggested day is
+   * flagged off-cycle, a one-off that leaves the rotation where it was: doing
+   * Legs in place of the suggested Push leaves Push next up.
+   */
+  async function handleStartWorkout(day: string) {
+    setWorkoutPickerOpen(false);
     setPageError(null);
     const exercises: SessionExercise[] = templates
-      .filter((t) => t.payload.day === nextDay)
+      .filter((t) => t.payload.day === day)
       .map(exerciseFromTemplate);
+    const offCycle = day !== nextDay;
     try {
-      await create({ status: 'active', payload: { kind: 'session', day: nextDay, exercises } });
+      await create({
+        status: 'active',
+        payload: { kind: 'session', day, exercises, ...(offCycle ? { offCycle: true } : {}) },
+      });
     } catch (err) {
       setPageError((err as Error).message ?? 'Something went wrong.');
     }
@@ -313,7 +324,12 @@ export function WorkoutModuleView({ entries: entriesController }: WorkoutModuleV
             <View className="items-center gap-3 rounded-md border border-border bg-surface p-4">
               <Text className="text-sm text-ink-muted">Next up</Text>
               <Text className="text-2xl font-semibold text-ink">{nextDay} Day</Text>
-              <Button accent={accentKey} onPress={handleStartWorkout}>{`Start ${nextDay} workout`}</Button>
+              <Button accent={accentKey} onPress={() => handleStartWorkout(nextDay)}>
+                {`Start ${nextDay} workout`}
+              </Button>
+              <Button variant="secondary" onPress={() => setWorkoutPickerOpen(true)}>
+                Choose a different workout
+              </Button>
             </View>
           ) : (
             <View className="items-center gap-3 rounded-md border border-border bg-surface p-4">
@@ -322,6 +338,11 @@ export function WorkoutModuleView({ entries: entriesController }: WorkoutModuleV
                   ? 'No workouts in your rotation yet — add one via "Edit exercises".'
                   : 'Every workout is paused — resume one via "Edit exercises".'}
               </Text>
+              {days.length > 0 && (
+                <Button variant="secondary" onPress={() => setWorkoutPickerOpen(true)}>
+                  Choose a workout
+                </Button>
+              )}
             </View>
           )}
 
@@ -390,6 +411,18 @@ export function WorkoutModuleView({ entries: entriesController }: WorkoutModuleV
           <CustomWorkoutForm
             onSubmit={handleLogCustomWorkout}
             onCancel={() => setCustomWorkoutOpen(false)}
+            accent={accentKey}
+          />
+        </Modal>
+      )}
+      {workoutPickerOpen && (
+        <Modal title="Choose a workout" onClose={() => setWorkoutPickerOpen(false)}>
+          <WorkoutPicker
+            days={dayEntries}
+            templates={templates}
+            nextDay={nextDay}
+            onPick={handleStartWorkout}
+            onCancel={() => setWorkoutPickerOpen(false)}
             accent={accentKey}
           />
         </Modal>

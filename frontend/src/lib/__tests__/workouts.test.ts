@@ -9,6 +9,7 @@ import {
   formatDuration,
   isCardio,
   isCustomSession,
+  isOffCycleSession,
   isSessionEntry,
   nextDistanceUnit,
   rotationSessions,
@@ -80,13 +81,25 @@ describe('sessionName / sessionLabel', () => {
   });
 });
 
+describe('isOffCycleSession', () => {
+  it('flags hand-picked rotation days and nothing else', () => {
+    expect(isOffCycleSession(makeEntry(1, { kind: 'session', offCycle: true, day: 'Legs' }))).toBe(true);
+    expect(isOffCycleSession(makeEntry(2, { kind: 'session', day: 'Push' }))).toBe(false);
+  });
+
+  it('still labels a hand-picked day as a rotation day', () => {
+    expect(sessionLabel(makeEntry(1, { kind: 'session', offCycle: true, day: 'Legs' }))).toBe('Legs Day');
+  });
+});
+
 describe('rotationSessions', () => {
-  it('drops one-offs so they cannot move the rotation along', () => {
+  it('drops one-offs and off-cycle picks so they cannot move the rotation along', () => {
     const entries = [
       makeEntry(1, { kind: 'day', name: 'Push' }),
       makeEntry(2, { kind: 'session', day: 'Push' }),
       makeEntry(3, { kind: 'session', custom: true, day: 'Hotel gym' }),
       makeEntry(4, { kind: 'template', day: 'Push', title: 'Bench Press' }),
+      makeEntry(5, { kind: 'session', offCycle: true, day: 'Legs' }),
     ];
     expect(rotationSessions(entries).map((e) => e.id)).toEqual([2]);
   });

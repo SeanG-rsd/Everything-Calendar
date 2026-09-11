@@ -254,11 +254,23 @@ export function sessionLabel(entry: Entry): string {
 }
 
 /**
- * Only the sessions that step through the rotation. A one-off is a detour
- * rather than a step, so logging one has to leave the cycle exactly where it
- * was — and its name isn't a rotation day at all, which would otherwise read
- * as "not in the rotation" and send the next workout back to the start.
+ * A rotation day picked by hand in place of the suggested one. Unlike a custom
+ * session it's a real rotation day, template targets and all, so it keeps its
+ * "Day" label — it just doesn't move the cycle along.
+ */
+export function isOffCycleSession(entry: Entry): boolean {
+  return entry.payload.offCycle === true;
+}
+
+/**
+ * Only the sessions that step through the rotation. One-offs and off-cycle
+ * picks are detours rather than steps, so doing one has to leave the cycle
+ * exactly where it was — and a one-off's name isn't a rotation day at all,
+ * which would otherwise read as "not in the rotation" and send the next
+ * workout back to the start.
  */
 export function rotationSessions(entries: Entry[]): Entry[] {
-  return entries.filter((entry) => isSessionEntry(entry) && !isCustomSession(entry));
+  return entries.filter(
+    (entry) => isSessionEntry(entry) && !isCustomSession(entry) && !isOffCycleSession(entry),
+  );
 }
