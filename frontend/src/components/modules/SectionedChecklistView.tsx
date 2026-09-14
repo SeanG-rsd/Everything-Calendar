@@ -55,13 +55,18 @@ function getSectionName(entry: Entry): string {
   return typeof entry.payload.name === 'string' ? entry.payload.name : 'Section';
 }
 
+const ALL_ENTRIES_LIMIT = 1000;
+
 export function SectionedChecklistView({ moduleName }: SectionedChecklistViewProps) {
   const { findByName, loading: modulesLoading, error: modulesError } = useModulesContext();
   const module = findByName(moduleName);
   const accentKey = getModuleAccentKey(moduleName);
   const accentClasses = moduleClassNames[accentKey];
 
-  const { entries, loading, error, create, update, remove } = useEntries({ moduleId: module?.id });
+  const { entries, loading, error, create, update, remove } = useEntries({
+    moduleId: module?.id,
+    limit: ALL_ENTRIES_LIMIT,
+  });
 
   const [pageError, setPageError] = useState<string | null>(null);
 
