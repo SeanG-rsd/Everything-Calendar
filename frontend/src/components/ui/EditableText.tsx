@@ -11,6 +11,16 @@ interface EditableTextProps {
   placeholder?: string;
   /** Clamps the resting label only — the input always wraps to fit what's being typed. */
   numberOfLines?: number;
+  /**
+   * Hands opening the input to the caller, so a tap on the resting label no
+   * longer renames — for names too easy to rename by brushing them, which the
+   * caller opens from a control of its own instead. Closing is still this
+   * component's call, reported through onEditingChange.
+   */
+  editing?: boolean;
+  onEditingChange?: (editing: boolean) => void;
+  /** What a tap on the resting label does instead, once the caller owns `editing`. */
+  onPressLabel?: () => void;
 }
 
 /**
@@ -31,11 +41,20 @@ export function EditableText({
   className = '',
   placeholder,
   numberOfLines,
+  editing: editingProp,
+  onEditingChange,
+  onPressLabel,
 }: EditableTextProps) {
-  const [editing, setEditing] = useState(false);
-  const [draft, setDraft] = useState(value);
+  const [editingState, setEditingState] = useState(false);
+  const controlled = editingProp !== undefined;
+  const editing = controlled ? editingProp : editingState;
 
-  function handleCommit() {
+  function setEditing(next: boolean) {
+    if (controlled) onEditingChange?.(next);
+    else setEditingState(next);
+  }
+
+  function handleCommit(draft: string) {
     setEditing(false);
     const next = draft.trim();
     if (!next || next === value) return;
@@ -44,30 +63,48 @@ export function EditableText({
 
   if (editing) {
     return (
-      <TextInput
-        value={draft}
-        onChangeText={setDraft}
-        onBlur={handleCommit}
-        autoFocus
-        multiline
-        submitBehavior="blurAndSubmit"
+      <EditingInput
+        initial={value}
+        onCommit={handleCommit}
+        className={className}
         placeholder={placeholder}
-        placeholderTextColor={colors.inkFaint}
-        className={`border-b border-border p-0 ${className}`}
       />
     );
   }
 
   return (
     <Pressable
-      onPress={() => {
-        setDraft(value);
-        setEditing(true);
-      }}
+      onPress={controlled ? onPressLabel : () => setEditing(true)}
       className="border-b border-transparent">
       <Text className={className} numberOfLines={numberOfLines}>
         {value}
       </Text>
     </Pressable>
+  );
+}
+
+interface EditingInputProps {
+  initial: string;
+  onCommit: (draft: string) => void;
+  className: string;
+  placeholder?: string;
+}
+
+/** Its own component so the draft starts over from the current name each time it opens. */
+function EditingInput({ initial, onCommit, className, placeholder }: EditingInputProps) {
+  const [draft, setDraft] = useState(initial);
+
+  return (
+    <TextInput
+      value={draft}
+      onChangeText={setDraft}
+      onBlur={() => onCommit(draft)}
+      autoFocus
+      multiline
+      submitBehavior="blurAndSubmit"
+      placeholder={placeholder}
+      placeholderTextColor={colors.inkFaint}
+      className={`border-b border-border p-0 ${className}`}
+    />
   );
 }

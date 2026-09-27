@@ -3,12 +3,15 @@ import {
   formatDistance,
   formatDuration,
   isCardio,
+  loggedSetsOf,
+  plannedSetsOf,
   unitOf,
   type SessionExercise,
 } from '@/lib/workouts';
 import { ScrollView, Text, View } from 'react-native';
 import { Button } from '../ui/Button';
 import { Modal } from '../ui/Modal';
+import { SetList } from './SetTable';
 
 interface ExerciseViewProps {
   title: string;
@@ -52,36 +55,30 @@ export function ExerciseViewBody({ workout, onCancel }: Omit<ExerciseViewProps, 
             {workout.map((ex, index) => {
               const target = describeTarget(ex);
               return (
-                <View key={index} className="gap-1 border-t border-border-subtle pt-2">
+                <View key={index} className="gap-2 border-t border-border-subtle pt-2">
                   <Text className="text-sm font-medium text-ink">
                     {ex.title}
                     {target != null && (
                       <Text className="text-xs text-ink-muted">{` (target: ${target})`}</Text>
                     )}
                   </Text>
-                  <View className="flex-row flex-wrap gap-2">
-                    {isCardio(ex) ? (
-                      <>
-                        <LoggedValue label="Sets" value={loggedNumber(ex.actualSets)} className="w-14" />
-                        <LoggedValue
-                          label="Distance"
-                          value={formatDistance(ex.distance, unitOf(ex))}
-                          className="w-20"
-                        />
-                        <LoggedValue
-                          label="Time"
-                          value={formatDuration(ex.durationSeconds)}
-                          className="w-16"
-                        />
-                      </>
-                    ) : (
-                      <>
-                        <LoggedValue label="Sets" value={loggedNumber(ex.actualSets)} className="w-16" />
-                        <LoggedValue label="Reps" value={loggedNumber(ex.actualReps)} className="w-16" />
-                        <LoggedValue label="Weight" value={loggedNumber(ex.weight)} className="w-20" />
-                      </>
-                    )}
-                  </View>
+                  {isCardio(ex) ? (
+                    <View className="flex-row flex-wrap gap-2">
+                      <LoggedValue label="Sets" value={loggedNumber(ex.actualSets)} className="w-14" />
+                      <LoggedValue
+                        label="Distance"
+                        value={formatDistance(ex.distance, unitOf(ex))}
+                        className="w-20"
+                      />
+                      <LoggedValue
+                        label="Time"
+                        value={formatDuration(ex.durationSeconds)}
+                        className="w-16"
+                      />
+                    </View>
+                  ) : (
+                    <SetList logged={loggedSetsOf(ex)} expected={plannedSetsOf(ex)} />
+                  )}
                 </View>
               );
             })}

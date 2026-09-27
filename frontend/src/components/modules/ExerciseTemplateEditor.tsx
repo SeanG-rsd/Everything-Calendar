@@ -1,30 +1,39 @@
 import type { Entry } from '@/api/types';
 import { dayName, isDayPaused } from '@/lib/workoutDays';
-import {
-  describeTarget,
-  emptyDraft,
-  exerciseFromTemplate,
-  templateTitle,
-  toNumber,
-  type ExerciseDraft,
-} from '@/lib/workouts';
+import { draftFromTemplate, emptyDraft, templateTitle, type ExerciseDraft } from '@/lib/workouts';
 import { colors, moduleAccents, type ModuleAccentKey } from '@/theme/colors';
 import Ionicons from '@expo/vector-icons/Ionicons';
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Pressable, Text, TextInput, View } from 'react-native';
 import { Button } from '../ui/Button';
 import { ErrorBanner } from '../ui/ErrorBanner';
 import { inputBaseClassName } from '../ui/TextField';
 import { ExerciseInputs, KindToggle } from './ExerciseInputs';
 
-/** Sets and reps are what most strength exercises want; cardio starts blank. */
-const EMPTY_DRAFT: ExerciseDraft = emptyDraft({ sets: '3', reps: '8' });
+const EMPTY_DRAFT: ExerciseDraft = emptyDraft();
+
+/**
+ * Three sets of eight, the plan most lifts start from. It's only a starting
+ * point: the new exercise's card is right there to change it. Cardio starts
+ * blank — "go for a run" is a plan too.
+ */
+const NEW_STRENGTH_PLAN = Array.from({ length: 3 }, () => ({ reps: '8', weight: '' }));
+
+/** How long typing has to pause before an edit to an exercise saves itself. */
+const SAVE_DELAY_MS = 600;
+
+interface PendingSave {
+  entry: Entry;
+  draft: ExerciseDraft;
+  timer: ReturnType<typeof setTimeout>;
+}
 
 interface ExerciseTemplateEditorProps {
   /** The whole rotation in order, paused days included — they stay editable. */
   days: Entry[];
   templates: Entry[];
   onCreateExercise: (day: string, draft: ExerciseDraft) => Promise<void>;
+  onUpdateExercise: (entry: Entry, draft: ExerciseDraft) => Promise<void>;
   onDeleteExercise: (entry: Entry) => void;
   onCreateDay: (name: string) => Promise<void>;
   /** Moves a workout one slot earlier (-1) or later (1) in the rotation. */
@@ -38,6 +47,7 @@ export function ExerciseTemplateEditor({
   days,
   templates,
   onCreateExercise,
+  onUpdateExercise,
   onDeleteExercise,
   onCreateDay,
   onMoveDay,
@@ -45,7 +55,15 @@ export function ExerciseTemplateEditor({
   onDeleteDay,
   accent,
 }: ExerciseTemplateEditorProps) {
+  /** The "add an exercise" form under each workout, keyed by workout name. */
   const [drafts, setDrafts] = useState<Record<string, ExerciseDraft>>({});
+  /**
+   * Exercises already in the rotation are edited in place, keyed by entry id.
+   * These stay the source of truth once touched, so a save landing mid-typing
+   * can't pull the fields back to what was just saved.
+   */
+  const [edits, setEdits] = useState<Record<number, ExerciseDraft>>({});
+  const pendingSaves = useRef(new Map<number, PendingSave>());
   const [newDayName, setNewDayName] = useState('');
   const [error, setError] = useState<string | null>(null);
 
@@ -56,6 +74,40 @@ export function ExerciseTemplateEditor({
   function updateDraft(day: string, patch: Partial<ExerciseDraft>) {
     setDrafts((prev) => ({ ...prev, [day]: { ...draftFor(day), ...patch } }));
   }
+
+  function save(entry: Entry, draft: ExerciseDraft) {
+    onUpdateExercise(entry, draft).catch((err) =>
+      setError((err as Error).message ?? 'Something went wrong.'),
+    );
+  }
+
+  function editExercise(entry: Entry, patch: Partial<ExerciseDraft>) {
+    const draft = { ...(edits[entry.id] ?? draftFromTemplate(entry)), ...patch };
+    setEdits((prev) => ({ ...prev, [entry.id]: draft }));
+    const pending = pendingSaves.current.get(entry.id);
+    if (pending) clearTimeout(pending.timer);
+    const timer = setTimeout(() => {
+      pendingSaves.current.delete(entry.id);
+      save(entry, draft);
+    }, SAVE_DELAY_MS);
+    pendingSaves.current.set(entry.id, { entry, draft, timer });
+  }
+
+  /** Saves every edit still waiting out its delay, right now. */
+  function flushSaves() {
+    for (const { entry, draft, timer } of pendingSaves.current.values()) {
+      clearTimeout(timer);
+      save(entry, draft);
+    }
+    pendingSaves.current.clear();
+  }
+
+  // Closing the editor straight after typing still saves what was typed.
+  const flushOnClose = useRef(flushSaves);
+  useEffect(() => {
+    flushOnClose.current = flushSaves;
+  });
+  useEffect(() => () => flushOnClose.current(), []);
 
   async function handleAddDay() {
     const name = newDayName.trim();
@@ -79,19 +131,12 @@ export function ExerciseTemplateEditor({
       setError('Give the exercise a name first.');
       return;
     }
-    // Cardio needs no numbers at all — "go for a run" is a legitimate plan,
-    // and the distance and time get filled in when the workout is logged.
-    if (draft.exerciseKind === 'strength') {
-      const sets = toNumber(draft.sets);
-      const reps = toNumber(draft.reps);
-      if (sets == null || sets <= 0 || reps == null || reps <= 0) {
-        setError('A strength exercise needs sets and reps.');
-        return;
-      }
-    }
     setError(null);
     try {
-      await onCreateExercise(day, draft);
+      await onCreateExercise(
+        day,
+        draft.exerciseKind === 'cardio' ? draft : { ...draft, setLines: NEW_STRENGTH_PLAN },
+      );
       setDrafts((prev) => ({ ...prev, [day]: EMPTY_DRAFT }));
     } catch (err) {
       setError((err as Error).message ?? 'Something went wrong.');
@@ -156,31 +201,37 @@ export function ExerciseTemplateEditor({
                       color={paused ? moduleAccents.workout.default : colors.inkMuted}
                     />
                   </Pressable>
-                  <Pressable onPress={() => onDeleteDay(day)} hitSlop={8}>
+                  <Pressable
+                    onPress={() => {
+                      flushSaves();
+                      onDeleteDay(day);
+                    }}
+                    hitSlop={8}>
                     <Text className="text-xs text-danger">Remove workout</Text>
                   </Pressable>
                 </View>
               </View>
               {templates
                 .filter((t) => t.payload.day === day)
-                .map((t) => {
-                  const target = describeTarget(exerciseFromTemplate(t));
-                  return (
-                    <View
-                      key={t.id}
-                      className="flex-row items-center justify-between rounded-md border border-border bg-surface p-2">
-                      <Text className="flex-1 text-sm text-ink">
-                        {templateTitle(t)}
-                        {target != null && <Text className="text-xs text-ink-muted">{` (${target})`}</Text>}
-                      </Text>
-                      <Pressable onPress={() => onDeleteExercise(t)} hitSlop={8}>
+                .map((t) => (
+                  <View key={t.id} className="gap-3 rounded-md border border-border bg-surface p-3">
+                    <View className="flex-row items-center justify-between gap-2">
+                      <Text className="flex-1 text-sm font-semibold text-ink">{templateTitle(t)}</Text>
+                      <Pressable
+                        onPress={() => {
+                          flushSaves();
+                          onDeleteExercise(t);
+                        }}
+                        hitSlop={8}>
                         <Text className="text-xs text-danger">Delete</Text>
                       </Pressable>
                     </View>
-                  );
-                })}
-              {/* The name gets its own line: with a type toggle and up to five
-                  number fields alongside it, nothing else fits on one. */}
+                    <ExerciseInputs
+                      draft={edits[t.id] ?? draftFromTemplate(t)}
+                      onChange={(patch) => editExercise(t, patch)}
+                    />
+                  </View>
+                ))}
               <View className="gap-2">
                 <TextInput
                   className={`${inputBaseClassName} px-3 py-2`}
@@ -192,25 +243,13 @@ export function ExerciseTemplateEditor({
                 <View className="flex-row items-center justify-between gap-2">
                   <KindToggle
                     value={draft.exerciseKind}
-                    onChange={(kind) =>
-                      updateDraft(day, {
-                        exerciseKind: kind,
-                        // The 3x8 that suits a lift would read as "3 x" intervals
-                        // on the track, so each kind starts from its own default.
-                        ...(kind === 'cardio' ? { sets: '', reps: '' } : { sets: '3', reps: '8' }),
-                      })
-                    }
+                    onChange={(kind) => updateDraft(day, { exerciseKind: kind })}
                     accent={accent}
                   />
                   <Button variant="secondary" onPress={() => handleAddExercise(day)}>
-                    Add
+                    Add exercise
                   </Button>
                 </View>
-                <ExerciseInputs
-                  draft={draft}
-                  onChange={(patch) => updateDraft(day, patch)}
-                  mode="target"
-                />
               </View>
             </View>
           );

@@ -75,6 +75,7 @@ export function SectionedChecklistView({ moduleName }: SectionedChecklistViewPro
   const [sectionFormError, setSectionFormError] = useState<string | null>(null);
 
   const [draftTitles, setDraftTitles] = useState<Record<string, string>>({});
+  const [renamingGroups, setRenamingGroups] = useState<ReadonlySet<string>>(() => new Set());
 
   const [deleteSectionTarget, setDeleteSectionTarget] = useState<Entry | null>(null);
   const [deleteTaskTarget, setDeleteTaskTarget] = useState<Entry | null>(null);
@@ -153,6 +154,20 @@ export function SectionedChecklistView({ moduleName }: SectionedChecklistViewPro
     } catch (err) {
       setPageError((err as Error).message ?? 'Something went wrong.');
     }
+  }
+
+  /**
+   * A set rather than one key: opening a second header's rename focuses its
+   * input, which blurs — and so commits — the first one on its own. Swapping a
+   * single key would unmount the first input mid-edit and drop its draft.
+   */
+  function setRenaming(groupKey: string, renaming: boolean) {
+    setRenamingGroups((prev) => {
+      const next = new Set(prev);
+      if (renaming) next.add(groupKey);
+      else next.delete(groupKey);
+      return next;
+    });
   }
 
   /** The General group's name and collapsed state, on an entry made when first needed. */
@@ -283,8 +298,9 @@ export function SectionedChecklistView({ moduleName }: SectionedChecklistViewPro
             const section = group.sectionEntry;
             return (
               <View className="mb-2 mt-3 gap-2 bg-background">
-                {/* The title is the section's name, tapped to rename it, so collapsing
-                    belongs to what's on either side of it: the chevron and the count. */}
+                {/* The chevron, the name and the count all collapse the section.
+                    Renaming lives on the pencil at the end of the line instead, since
+                    a tap on the name was too easy to make by accident. */}
                 <View className="flex-row items-center gap-2">
                   <Pressable
                     onPress={() => handleToggleCollapsed(group)}
@@ -304,6 +320,9 @@ export function SectionedChecklistView({ moduleName }: SectionedChecklistViewPro
                           ? handleRename(section, 'name', name)
                           : savePrefs({ generalName: name })
                       }
+                      editing={renamingGroups.has(group.key)}
+                      onEditingChange={(renaming) => setRenaming(group.key, renaming)}
+                      onPressLabel={() => handleToggleCollapsed(group)}
                       className="text-sm font-semibold text-ink-muted"
                       numberOfLines={1}
                     />
@@ -323,6 +342,14 @@ export function SectionedChecklistView({ moduleName }: SectionedChecklistViewPro
                       <Text className="text-xs text-danger">Delete section</Text>
                     </Pressable>
                   )}
+                  <Pressable
+                    onPress={() => setRenaming(group.key, true)}
+                    hitSlop={8}
+                    accessibilityRole="button"
+                    accessibilityLabel={`Rename ${group.title}`}
+                    className="py-1">
+                    <Ionicons name="pencil-outline" size={14} color={colors.inkFaint} />
+                  </Pressable>
                 </View>
                 {!group.collapsed && (
                   <>

@@ -5,11 +5,16 @@ export type DistanceUnit = 'mi' | 'km' | 'm';
 
 export const DISTANCE_UNITS: DistanceUnit[] = ['mi', 'km', 'm'];
 
+/** One set of a strength exercise, planned or done. Either number can go untracked. */
+export interface SetLine {
+  reps: number | null;
+  weight: number | null;
+}
+
 /**
- * One exercise within a workout session: what the template asked for
- * (`target*`) next to what actually got done. A one-off workout logged outside
- * the rotation has no template behind it, so its targets are 0 — see
- * describeTarget().
+ * One exercise within a workout session: what the template asked for next to
+ * what actually got done. A one-off workout logged outside the rotation has no
+ * template behind it, so it plans nothing.
  *
  * Strength and cardio share one type rather than splitting in two: `actualSets`
  * counts sets under a barbell and intervals on a track equally well, and
@@ -19,11 +24,23 @@ export const DISTANCE_UNITS: DistanceUnit[] = ['mi', 'km', 'm'];
 export interface SessionExercise {
   title: string;
   exerciseKind?: ExerciseKind;
+  /**
+   * Cardio's planned intervals. On strength, only what was planned before
+   * each set got its own line: that many sets at `targetReps`. See plannedSetsOf().
+   */
   targetSets: number;
   targetReps: number;
+  /** Strength only: the template's plan, one line per set. */
+  plannedSets?: SetLine[];
   actualSets: number | null;
+  /** Strength logged before each set got its own line: every set at these. See loggedSetsOf(). */
   actualReps: number | null;
   weight: number | null;
+  /**
+   * Strength only: every set done, one line each, so the reps and weight can
+   * change from one set to the next. `actualSets` holds how many there were.
+   */
+  loggedSets?: SetLine[];
   /** Cardio only. */
   distanceUnit?: DistanceUnit;
   targetDistance?: number | null;
@@ -34,6 +51,42 @@ export interface SessionExercise {
 
 export function isCardio(exercise: SessionExercise): boolean {
   return exercise.exerciseKind === 'cardio';
+}
+
+function positive(value: number | null | undefined): number | null {
+  return value != null && Number.isFinite(value) && value > 0 ? value : null;
+}
+
+/**
+ * `count` copies of one set: how a "3x8" from before each set got its own line
+ * reads now. Nothing tracked at all reads as no sets rather than one blank one.
+ */
+function repeatSet(count: number | null, reps: number | null, weight: number | null): SetLine[] {
+  if (count == null && reps == null && weight == null) return [];
+  const length = count != null && count >= 1 ? Math.round(count) : 1;
+  return Array.from({ length }, () => ({ reps, weight }));
+}
+
+/** What a strength exercise got done, one line per set. */
+export function loggedSetsOf(exercise: SessionExercise): SetLine[] {
+  if (Array.isArray(exercise.loggedSets)) return exercise.loggedSets;
+  return repeatSet(exercise.actualSets, exercise.actualReps, exercise.weight);
+}
+
+/** What a strength exercise's template planned, one line per set. */
+export function plannedSetsOf(exercise: SessionExercise): SetLine[] {
+  if (Array.isArray(exercise.plannedSets)) return exercise.plannedSets;
+  return repeatSet(positive(exercise.targetSets), positive(exercise.targetReps), null);
+}
+
+/** "135 × 8", or whichever half there is. Null when neither was given. */
+export function describeSet(line: SetLine): string | null {
+  const reps = positive(line.reps);
+  const weight = positive(line.weight);
+  if (weight != null && reps != null) return `${weight} × ${reps}`;
+  if (weight != null) return `${weight} lbs`;
+  if (reps != null) return `${reps} reps`;
+  return null;
 }
 
 function readUnit(value: unknown): DistanceUnit {
@@ -86,12 +139,18 @@ export interface ExerciseDraft {
   title: string;
   exerciseKind: ExerciseKind;
   distanceUnit: DistanceUnit;
+  /** Cardio's interval count. */
   sets: string;
-  reps: string;
-  weight: string;
+  /** Strength: one line per set, never empty. */
+  setLines: SetLineDraft[];
   distance: string;
   minutes: string;
   seconds: string;
+}
+
+export interface SetLineDraft {
+  reps: string;
+  weight: string;
 }
 
 export function emptyDraft(overrides: Partial<ExerciseDraft> = {}): ExerciseDraft {
@@ -100,8 +159,7 @@ export function emptyDraft(overrides: Partial<ExerciseDraft> = {}): ExerciseDraf
     exerciseKind: 'strength',
     distanceUnit: 'mi',
     sets: '',
-    reps: '',
-    weight: '',
+    setLines: [{ reps: '', weight: '' }],
     distance: '',
     minutes: '',
     seconds: '',
@@ -109,22 +167,53 @@ export function emptyDraft(overrides: Partial<ExerciseDraft> = {}): ExerciseDraf
   };
 }
 
+/**
+ * The line "Add set" appends: a copy of the last one, since the usual change
+ * from one set to the next is one number rather than both.
+ */
+export function nextSetLine(lines: SetLineDraft[]): SetLineDraft {
+  const last = lines[lines.length - 1];
+  return last ? { ...last } : { reps: '', weight: '' };
+}
+
 function numberText(value: number | null | undefined): string {
   return value == null ? '' : String(value);
 }
 
+export function setLineDraft(line: SetLine): SetLineDraft {
+  return { reps: numberText(line.reps), weight: numberText(line.weight) };
+}
+
+function setLineFromDraft(line: SetLineDraft): SetLine {
+  return { reps: toNumber(line.reps), weight: toNumber(line.weight) };
+}
+
+function durationFields(totalSeconds: number | null | undefined): Pick<ExerciseDraft, 'minutes' | 'seconds'> {
+  if (totalSeconds == null) return { minutes: '', seconds: '' };
+  return { minutes: String(Math.floor(totalSeconds / 60)), seconds: String(Math.round(totalSeconds % 60)) };
+}
+
+/**
+ * An exercise as the in-progress card edits it. One just started from its
+ * template has nothing logged yet, so it opens with a blank line per planned
+ * set — the plan's own numbers show beside those lines rather than in them,
+ * so an exercise that gets skipped isn't logged as done.
+ */
 export function draftFromExercise(exercise: SessionExercise): ExerciseDraft {
-  const duration = exercise.durationSeconds;
+  const cardio = isCardio(exercise);
+  const logged = cardio ? [] : loggedSetsOf(exercise);
+  const setLines =
+    logged.length > 0
+      ? logged.map(setLineDraft)
+      : (cardio ? [] : plannedSetsOf(exercise)).map(() => ({ reps: '', weight: '' }));
   return emptyDraft({
     title: exercise.title,
-    exerciseKind: isCardio(exercise) ? 'cardio' : 'strength',
+    exerciseKind: cardio ? 'cardio' : 'strength',
     distanceUnit: unitOf(exercise),
     sets: numberText(exercise.actualSets),
-    reps: numberText(exercise.actualReps),
-    weight: numberText(exercise.weight),
+    ...(setLines.length > 0 ? { setLines } : {}),
     distance: numberText(exercise.distance),
-    minutes: duration == null ? '' : String(Math.floor(duration / 60)),
-    seconds: duration == null ? '' : String(Math.round(duration % 60)),
+    ...durationFields(exercise.durationSeconds),
   });
 }
 
@@ -140,7 +229,16 @@ export function exerciseFromDraft(draft: ExerciseDraft, targets?: SessionExercis
     weight: null,
   };
   if (draft.exerciseKind !== 'cardio') {
-    return { ...base, actualReps: toNumber(draft.reps), weight: toNumber(draft.weight) };
+    // A line left entirely blank was skipped, or added by mistake, rather than done.
+    const loggedSets = draft.setLines
+      .map(setLineFromDraft)
+      .filter((line) => line.reps != null || line.weight != null);
+    return {
+      ...base,
+      ...(targets ? { plannedSets: plannedSetsOf(targets) } : {}),
+      actualSets: loggedSets.length > 0 ? loggedSets.length : null,
+      loggedSets,
+    };
   }
   return {
     ...base,
@@ -153,15 +251,13 @@ export function exerciseFromDraft(draft: ExerciseDraft, targets?: SessionExercis
 }
 
 /**
- * What was asked for: "3x8" under a barbell, "8 x 100 m" or "3.5 mi in 28:00"
- * on the track. Null when nothing was — a one-off log, or a cardio exercise
- * added as simply "go for a run".
+ * What a cardio exercise was asked for: "8 x 100 m" or "3.5 mi in 28:00". Null
+ * when nothing was — a one-off log, or one added as simply "go for a run" —
+ * and always for strength, whose plan is shown set by set instead. See
+ * plannedSetsOf().
  */
 export function describeTarget(exercise: SessionExercise): string | null {
-  if (!isCardio(exercise)) {
-    if (exercise.targetSets <= 0 && exercise.targetReps <= 0) return null;
-    return `${exercise.targetSets}x${exercise.targetReps}`;
-  }
+  if (!isCardio(exercise)) return null;
   const distance = formatDistance(exercise.targetDistance, unitOf(exercise));
   const duration = formatDuration(exercise.targetDurationSeconds);
   const sets = exercise.targetSets > 0 ? exercise.targetSets : null;
@@ -179,6 +275,14 @@ function payloadNumber(payload: Record<string, unknown>, key: string): number | 
   return typeof value === 'number' && Number.isFinite(value) ? value : null;
 }
 
+function readSetLines(value: unknown): SetLine[] | null {
+  if (!Array.isArray(value)) return null;
+  return value.map((line) => {
+    const record = typeof line === 'object' && line !== null ? (line as Record<string, unknown>) : {};
+    return { reps: payloadNumber(record, 'reps'), weight: payloadNumber(record, 'weight') };
+  });
+}
+
 /** A rotation template read as the exercise it prescribes: targets filled in, actuals blank. */
 export function exerciseFromTemplate(entry: Entry): SessionExercise {
   const payload = entry.payload;
@@ -192,7 +296,18 @@ export function exerciseFromTemplate(entry: Entry): SessionExercise {
     actualReps: null,
     weight: null,
   };
-  if (!cardio) return exercise;
+  if (!cardio) {
+    // A template from before each set got its own line planned a count of
+    // identical sets instead, some with one expected weight for all of them.
+    const plannedSets =
+      readSetLines(payload.plannedSets) ??
+      repeatSet(
+        positive(exercise.targetSets),
+        positive(exercise.targetReps),
+        payloadNumber(payload, 'targetWeight'),
+      );
+    return { ...exercise, targetSets: 0, targetReps: 0, plannedSets };
+  }
   return {
     ...exercise,
     distanceUnit: readUnit(payload.distanceUnit),
@@ -203,6 +318,21 @@ export function exerciseFromTemplate(entry: Entry): SessionExercise {
   };
 }
 
+/** A template as the routine editor edits it — the inverse of templatePayloadFromDraft(). */
+export function draftFromTemplate(entry: Entry): ExerciseDraft {
+  const exercise = exerciseFromTemplate(entry);
+  const planned = isCardio(exercise) ? [] : plannedSetsOf(exercise);
+  return emptyDraft({
+    title: exercise.title,
+    exerciseKind: isCardio(exercise) ? 'cardio' : 'strength',
+    distanceUnit: unitOf(exercise),
+    sets: exercise.targetSets > 0 ? String(exercise.targetSets) : '',
+    ...(planned.length > 0 ? { setLines: planned.map(setLineDraft) } : {}),
+    distance: numberText(exercise.targetDistance),
+    ...durationFields(exercise.targetDurationSeconds),
+  });
+}
+
 /** The entry payload for a template prescribing `draft` on `day`. */
 export function templatePayloadFromDraft(day: string, draft: ExerciseDraft): Record<string, unknown> {
   const shared = {
@@ -210,13 +340,14 @@ export function templatePayloadFromDraft(day: string, draft: ExerciseDraft): Rec
     day,
     title: draft.title.trim(),
     exerciseKind: draft.exerciseKind,
-    targetSets: toNumber(draft.sets) ?? 0,
   };
   if (draft.exerciseKind !== 'cardio') {
-    return { ...shared, targetReps: toNumber(draft.reps) ?? 0 };
+    // Blank lines stay: a set planned without numbers is still a set to do.
+    return { ...shared, plannedSets: draft.setLines.map(setLineFromDraft) };
   }
   return {
     ...shared,
+    targetSets: toNumber(draft.sets) ?? 0,
     targetReps: 0,
     distanceUnit: draft.distanceUnit,
     targetDistance: toNumber(draft.distance),

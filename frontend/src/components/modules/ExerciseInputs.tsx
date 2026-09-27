@@ -1,8 +1,15 @@
-import { nextDistanceUnit, type ExerciseDraft, type ExerciseKind } from '@/lib/workouts';
+import {
+  nextDistanceUnit,
+  plannedSetsOf,
+  type ExerciseDraft,
+  type ExerciseKind,
+  type SessionExercise,
+} from '@/lib/workouts';
 import type { ModuleAccentKey } from '@/theme/colors';
 import { moduleClassNames } from '@/theme/moduleClassNames';
 import { Pressable, Text, TextInput, View } from 'react-native';
 import { inputBaseClassName } from '../ui/TextField';
+import { SetTable } from './SetTable';
 
 const KIND_LABELS: Record<ExerciseKind, string> = {
   strength: 'Strength',
@@ -71,62 +78,55 @@ interface ExerciseInputsProps {
   draft: ExerciseDraft;
   onChange: (patch: Partial<ExerciseDraft>) => void;
   /**
-   * 'target' is the template editor, where the numbers are a plan rather than a
-   * record — a plan has no weight to prescribe.
+   * The template behind an exercise being logged, whose plan shows beside the
+   * sets. Left off in the routine editor, where the numbers are the plan.
    */
-  mode?: 'log' | 'target';
+  target?: SessionExercise;
 }
 
 /**
  * The number fields for one exercise. Shared by the in-progress card, the
- * one-off log, and the template editor so a workout is entered the same way
- * wherever it's entered. Wraps rather than scrolls: cardio's five controls
+ * one-off log, and the routine editor so a workout is entered the same way
+ * wherever it's entered. Cardio's wrap rather than scroll: its five controls
  * don't fit one line on a narrow phone inside a modal.
  */
-export function ExerciseInputs({ draft, onChange, mode = 'log' }: ExerciseInputsProps) {
-  if (draft.exerciseKind === 'cardio') {
+export function ExerciseInputs({ draft, onChange, target }: ExerciseInputsProps) {
+  if (draft.exerciseKind !== 'cardio') {
     return (
-      <View className="flex-row flex-wrap items-end gap-2">
-        <Field label="Sets" value={draft.sets} onChangeText={(t) => onChange({ sets: t })} className="w-14" />
-        <Field
-          label="Distance"
-          value={draft.distance}
-          onChangeText={(t) => onChange({ distance: t })}
-          className="w-16"
-        />
-        <Pressable
-          onPress={() => onChange({ distanceUnit: nextDistanceUnit(draft.distanceUnit) })}
-          className="w-11 rounded-md border border-border bg-surface-raised px-2 py-1.5 active:opacity-80">
-          <Text className="text-center text-[14px] text-ink">{draft.distanceUnit}</Text>
-        </Pressable>
-        <Field
-          label="Min"
-          value={draft.minutes}
-          onChangeText={(t) => onChange({ minutes: t })}
-          className="w-14"
-        />
-        <Field
-          label="Sec"
-          value={draft.seconds}
-          onChangeText={(t) => onChange({ seconds: t })}
-          className="w-14"
-        />
-      </View>
+      <SetTable
+        lines={draft.setLines}
+        onChange={(setLines) => onChange({ setLines })}
+        expected={target ? plannedSetsOf(target) : undefined}
+      />
     );
   }
 
   return (
     <View className="flex-row flex-wrap items-end gap-2">
-      <Field label="Sets" value={draft.sets} onChangeText={(t) => onChange({ sets: t })} className="w-16" />
-      <Field label="Reps" value={draft.reps} onChangeText={(t) => onChange({ reps: t })} className="w-16" />
-      {mode === 'log' && (
-        <Field
-          label="Weight"
-          value={draft.weight}
-          onChangeText={(t) => onChange({ weight: t })}
-          className="w-20"
-        />
-      )}
+      <Field label="Sets" value={draft.sets} onChangeText={(t) => onChange({ sets: t })} className="w-14" />
+      <Field
+        label="Distance"
+        value={draft.distance}
+        onChangeText={(t) => onChange({ distance: t })}
+        className="w-16"
+      />
+      <Pressable
+        onPress={() => onChange({ distanceUnit: nextDistanceUnit(draft.distanceUnit) })}
+        className="w-11 rounded-md border border-border bg-surface-raised px-2 py-1.5 active:opacity-80">
+        <Text className="text-center text-[14px] text-ink">{draft.distanceUnit}</Text>
+      </Pressable>
+      <Field
+        label="Min"
+        value={draft.minutes}
+        onChangeText={(t) => onChange({ minutes: t })}
+        className="w-14"
+      />
+      <Field
+        label="Sec"
+        value={draft.seconds}
+        onChangeText={(t) => onChange({ seconds: t })}
+        className="w-14"
+      />
     </View>
   );
 }

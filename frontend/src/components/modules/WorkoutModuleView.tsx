@@ -31,7 +31,7 @@ import { Pressable, ScrollView, Text, View } from 'react-native';
 import { Button } from '../ui/Button';
 import { ConfirmDialog, ConfirmDialogBody } from '../ui/ConfirmDialog';
 import { ErrorBanner } from '../ui/ErrorBanner';
-import { Modal } from '../ui/Modal';
+import { DialogCard, FullScreenModal, Modal } from '../ui/Modal';
 import { Spinner } from '../ui/Spinner';
 import { CustomWorkoutForm } from './CustomWorkoutForm';
 import { ExerciseInputs } from './ExerciseInputs';
@@ -117,6 +117,20 @@ export function WorkoutModuleView({ entries: entriesController }: WorkoutModuleV
 
   async function handleCreateTemplate(day: string, draft: ExerciseDraft) {
     await create({ payload: templatePayloadFromDraft(day, draft) });
+  }
+
+  /**
+   * Also reports to the page, not just the editor: the editor saves its last
+   * edits as it closes, when there's no editor left to show a failure in.
+   */
+  async function handleUpdateTemplate(entry: Entry, draft: ExerciseDraft) {
+    const day = typeof entry.payload.day === 'string' ? entry.payload.day : '';
+    try {
+      await update(entry.id, { payload: templatePayloadFromDraft(day, draft) });
+    } catch (err) {
+      setPageError((err as Error).message ?? 'Something went wrong.');
+      throw err;
+    }
   }
 
   async function handleDeleteTemplate() {
@@ -299,14 +313,18 @@ export function WorkoutModuleView({ entries: entriesController }: WorkoutModuleV
                   const source = activeExercises[index];
                   const target = source ? describeTarget(source) : null;
                   return (
-                    <View key={index} className="gap-1 border-t border-border-subtle pt-2">
-                      <Text className="text-sm font-medium text-ink">
+                    <View key={index} className="gap-2 border-t border-border-subtle pt-3">
+                      <Text className="text-sm font-semibold text-ink">
                         {draft.title}
                         {target != null && (
                           <Text className="text-xs text-ink-muted">{` (target: ${target})`}</Text>
                         )}
                       </Text>
-                      <ExerciseInputs draft={draft} onChange={(patch) => updateDraft(index, patch)} />
+                      <ExerciseInputs
+                        draft={draft}
+                        onChange={(patch) => updateDraft(index, patch)}
+                        target={source}
+                      />
                     </View>
                   );
                 })
@@ -367,44 +385,41 @@ export function WorkoutModuleView({ entries: entriesController }: WorkoutModuleV
         </ScrollView>
       )}
       {templateEditorOpen && (
-        <Modal
-          title={editorConfirm?.title ?? 'Edit exercises'}
-          onClose={editorConfirm ? editorConfirm.onCancel : () => setTemplateEditorOpen(false)}>
-          {/* Hidden rather than unmounted while confirming, so the half-typed
-              exercise/workout name in the editor survives the round trip. */}
-          <View style={editorConfirm ? { display: 'none' } : undefined}>
-            {/* `shrink` matters: RN defaults flexShrink to 0, so without it this
-                keeps its full 420px and pushes the footer out of the capped card
-                once the keyboard is up. */}
-            <ScrollView className="shrink" style={{ maxHeight: 420 }} keyboardShouldPersistTaps="handled">
-              <ExerciseTemplateEditor
-                days={dayEntries}
-                templates={templates}
-                onCreateExercise={handleCreateTemplate}
-                onDeleteExercise={(entry) => setDeleteTemplateTarget(entry)}
-                onCreateDay={handleCreateDay}
-                onMoveDay={handleMoveDay}
-                onTogglePaused={handleTogglePaused}
-                onDeleteDay={(name) => setDeleteDayTarget(name)}
-                accent={accentKey}
-              />
-            </ScrollView>
-            <View className="mt-4 flex-row justify-end">
-              <Button variant="secondary" onPress={() => setTemplateEditorOpen(false)}>
-                Done
-              </Button>
-            </View>
-          </View>
-          {editorConfirm && (
-            <ConfirmDialogBody
-              message={editorConfirm.message}
-              confirmLabel={editorConfirm.confirmLabel}
-              error={pageError}
-              onConfirm={editorConfirm.onConfirm}
-              onCancel={editorConfirm.onCancel}
+        <FullScreenModal
+          title="Edit exercises"
+          onClose={editorConfirm ? editorConfirm.onCancel : () => setTemplateEditorOpen(false)}
+          accent={accentKey}
+          overlay={
+            editorConfirm ? (
+              <DialogCard title={editorConfirm.title} onClose={editorConfirm.onCancel}>
+                <ConfirmDialogBody
+                  message={editorConfirm.message}
+                  confirmLabel={editorConfirm.confirmLabel}
+                  error={pageError}
+                  onConfirm={editorConfirm.onConfirm}
+                  onCancel={editorConfirm.onCancel}
+                />
+              </DialogCard>
+            ) : null
+          }>
+          <ScrollView
+            className="flex-1"
+            contentContainerClassName="p-4 pb-12"
+            keyboardShouldPersistTaps="handled">
+            <ExerciseTemplateEditor
+              days={dayEntries}
+              templates={templates}
+              onCreateExercise={handleCreateTemplate}
+              onUpdateExercise={handleUpdateTemplate}
+              onDeleteExercise={(entry) => setDeleteTemplateTarget(entry)}
+              onCreateDay={handleCreateDay}
+              onMoveDay={handleMoveDay}
+              onTogglePaused={handleTogglePaused}
+              onDeleteDay={(name) => setDeleteDayTarget(name)}
+              accent={accentKey}
             />
-          )}
-        </Modal>
+          </ScrollView>
+        </FullScreenModal>
       )}
       {customWorkoutOpen && (
         <Modal title="Log a workout" onClose={() => setCustomWorkoutOpen(false)}>

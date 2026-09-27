@@ -1,7 +1,9 @@
 import type { Entry } from '@/api/types';
 import {
+  describeSet,
   describeTarget,
   draftFromExercise,
+  draftFromTemplate,
   emptyDraft,
   exerciseFromDraft,
   exerciseFromTemplate,
@@ -11,7 +13,10 @@ import {
   isCustomSession,
   isOffCycleSession,
   isSessionEntry,
+  loggedSetsOf,
   nextDistanceUnit,
+  nextSetLine,
+  plannedSetsOf,
   rotationSessions,
   sessionExercises,
   sessionLabel,
@@ -160,12 +165,11 @@ describe('formatDistance', () => {
 });
 
 describe('describeTarget', () => {
-  it('reads strength targets as sets by reps', () => {
-    expect(describeTarget(exercise())).toBe('3x8');
+  it('leaves strength to its set-by-set plan', () => {
+    expect(describeTarget(exercise())).toBeNull();
   });
 
   it('is null when nothing was targeted', () => {
-    expect(describeTarget(exercise({ targetSets: 0, targetReps: 0 }))).toBeNull();
     expect(describeTarget(exercise({ exerciseKind: 'cardio', targetSets: 0, targetReps: 0 }))).toBeNull();
   });
 
@@ -194,6 +198,55 @@ describe('describeTarget', () => {
   });
 });
 
+describe('describeSet', () => {
+  it('reads weight by reps, or whichever half there is', () => {
+    expect(describeSet({ reps: 8, weight: 135 })).toBe('135 × 8');
+    expect(describeSet({ reps: 8, weight: null })).toBe('8 reps');
+    expect(describeSet({ reps: null, weight: 135 })).toBe('135 lbs');
+    expect(describeSet({ reps: null, weight: null })).toBeNull();
+  });
+});
+
+describe('plannedSetsOf / loggedSetsOf', () => {
+  it('reads a set list as written', () => {
+    const plan = [
+      { reps: 8, weight: 135 },
+      { reps: 6, weight: 185 },
+    ];
+    expect(plannedSetsOf(exercise({ plannedSets: plan }))).toEqual(plan);
+    expect(loggedSetsOf(exercise({ loggedSets: plan }))).toEqual(plan);
+  });
+
+  it('expands a count from before each set got its own line', () => {
+    expect(plannedSetsOf(exercise())).toEqual([
+      { reps: 8, weight: null },
+      { reps: 8, weight: null },
+      { reps: 8, weight: null },
+    ]);
+    expect(loggedSetsOf(exercise())).toEqual([
+      { reps: 8, weight: 135 },
+      { reps: 8, weight: 135 },
+      { reps: 8, weight: 135 },
+    ]);
+  });
+
+  it('reads nothing planned or tracked as no sets', () => {
+    expect(plannedSetsOf(exercise({ targetSets: 0, targetReps: 0 }))).toEqual([]);
+    expect(loggedSetsOf(exercise({ actualSets: null, actualReps: null, weight: null }))).toEqual([]);
+  });
+});
+
+describe('nextSetLine', () => {
+  it('copies the last line', () => {
+    const lines = [
+      { reps: '8', weight: '135' },
+      { reps: '6', weight: '185' },
+    ];
+    expect(nextSetLine(lines)).toEqual({ reps: '6', weight: '185' });
+    expect(nextSetLine([])).toEqual({ reps: '', weight: '' });
+  });
+});
+
 describe('exerciseFromDraft', () => {
   it('keeps a half-typed decimal intact by parsing only on save', () => {
     const draft = emptyDraft({ title: ' Treadmill ', exerciseKind: 'cardio', distance: '3.5', minutes: '28' });
@@ -206,23 +259,51 @@ describe('exerciseFromDraft', () => {
   it('leaves the other kind of fields off entirely', () => {
     const cardio = exerciseFromDraft(emptyDraft({ title: 'Run', exerciseKind: 'cardio', sets: '4' }));
     expect(cardio).toMatchObject({ actualSets: 4, actualReps: null, weight: null });
-    const strength = exerciseFromDraft(emptyDraft({ title: 'Squat', sets: '5', reps: '5', weight: '225' }));
+    expect(cardio).not.toHaveProperty('loggedSets');
+    const strength = exerciseFromDraft(emptyDraft({ title: 'Squat', setLines: [{ reps: '5', weight: '225' }] }));
     expect(strength.distance).toBeUndefined();
     expect(strength.durationSeconds).toBeUndefined();
   });
 
-  it('carries the template targets through an edit', () => {
-    const targets = exercise({ actualSets: null, actualReps: null, weight: null });
-    const edited = exerciseFromDraft(draftFromExercise(exercise({ weight: 155 })), targets);
-    expect(edited).toMatchObject({ targetSets: 3, targetReps: 8, weight: 155 });
+  it('logs a line per set, counting them into actualSets', () => {
+    const draft = emptyDraft({
+      title: 'Bench Press',
+      setLines: [
+        { reps: '8', weight: '135' },
+        { reps: '6', weight: '185' },
+      ],
+    });
+    expect(exerciseFromDraft(draft)).toMatchObject({
+      actualSets: 2,
+      loggedSets: [
+        { reps: 8, weight: 135 },
+        { reps: 6, weight: 185 },
+      ],
+    });
   });
 
-  it('treats a blank field as untracked rather than zero', () => {
+  it('drops set lines left entirely blank, treating none at all as untracked', () => {
+    const draft = emptyDraft({
+      title: 'Squat',
+      setLines: [
+        { reps: '5', weight: '' },
+        { reps: '', weight: '' },
+      ],
+    });
+    expect(exerciseFromDraft(draft)).toMatchObject({ actualSets: 1, loggedSets: [{ reps: 5, weight: null }] });
     expect(exerciseFromDraft(emptyDraft({ title: 'Squat' }))).toMatchObject({
       actualSets: null,
       actualReps: null,
       weight: null,
+      loggedSets: [],
     });
+  });
+
+  it('carries the template plan through', () => {
+    const plan = [{ reps: 8, weight: 135 }];
+    const targets = exercise({ plannedSets: plan, actualSets: null, actualReps: null, weight: null });
+    expect(exerciseFromDraft(draftFromExercise(targets), targets).plannedSets).toEqual(plan);
+    expect(exerciseFromDraft(emptyDraft({ title: 'Squat' }))).not.toHaveProperty('plannedSets');
   });
 });
 
@@ -234,24 +315,81 @@ describe('draftFromExercise', () => {
     expect(draft).toMatchObject({ minutes: '28', seconds: '30', distance: '3.5', distanceUnit: 'km' });
   });
 
-  it('leaves untracked fields blank', () => {
-    const draft = draftFromExercise(exercise({ actualSets: null, actualReps: null, weight: null }));
-    expect(draft).toMatchObject({ sets: '', reps: '', weight: '' });
-  });
-});
-
-describe('exerciseFromTemplate', () => {
-  it('reads a strength template into blank actuals', () => {
-    const entry = makeEntry(1, { kind: 'template', day: 'Push', title: 'Bench Press', targetSets: 3, targetReps: 8 });
-    expect(exerciseFromTemplate(entry)).toEqual({
-      title: 'Bench Press',
-      exerciseKind: 'strength',
-      targetSets: 3,
-      targetReps: 8,
+  it('opens a just-started exercise with a blank line per planned set', () => {
+    const started = exercise({
+      plannedSets: [
+        { reps: 8, weight: 135 },
+        { reps: 8, weight: 155 },
+        { reps: 6, weight: 175 },
+      ],
       actualSets: null,
       actualReps: null,
       weight: null,
     });
+    expect(draftFromExercise(started).setLines).toEqual([
+      { reps: '', weight: '' },
+      { reps: '', weight: '' },
+      { reps: '', weight: '' },
+    ]);
+  });
+
+  it('opens with one blank line when nothing was planned', () => {
+    const blank = exercise({ targetSets: 0, targetReps: 0, actualSets: null, actualReps: null, weight: null });
+    expect(draftFromExercise(blank).setLines).toEqual([{ reps: '', weight: '' }]);
+  });
+
+  it('round-trips logged sets', () => {
+    const logged = exercise({
+      loggedSets: [
+        { reps: 8, weight: 135 },
+        { reps: 6, weight: null },
+      ],
+    });
+    const draft = draftFromExercise(logged);
+    expect(draft.setLines).toEqual([
+      { reps: '8', weight: '135' },
+      { reps: '6', weight: '' },
+    ]);
+    expect(exerciseFromDraft(draft).loggedSets).toEqual(logged.loggedSets);
+  });
+});
+
+describe('exerciseFromTemplate', () => {
+  it('reads a strength template set by set, into blank actuals', () => {
+    const entry = makeEntry(1, {
+      kind: 'template',
+      day: 'Push',
+      title: 'Bench Press',
+      exerciseKind: 'strength',
+      plannedSets: [
+        { reps: 8, weight: 135 },
+        { reps: 6, weight: null },
+      ],
+    });
+    expect(exerciseFromTemplate(entry)).toEqual({
+      title: 'Bench Press',
+      exerciseKind: 'strength',
+      targetSets: 0,
+      targetReps: 0,
+      plannedSets: [
+        { reps: 8, weight: 135 },
+        { reps: 6, weight: null },
+      ],
+      actualSets: null,
+      actualReps: null,
+      weight: null,
+    });
+  });
+
+  it('expands a template from before each set got its own line', () => {
+    const old = makeEntry(1, { kind: 'template', day: 'Push', title: 'Bench Press', targetSets: 3, targetReps: 8 });
+    expect(exerciseFromTemplate(old).plannedSets).toEqual([
+      { reps: 8, weight: null },
+      { reps: 8, weight: null },
+      { reps: 8, weight: null },
+    ]);
+    const withWeight = makeEntry(2, { kind: 'template', title: 'Bench Press', targetReps: 8, targetWeight: 135 });
+    expect(exerciseFromTemplate(withWeight).plannedSets).toEqual([{ reps: 8, weight: 135 }]);
   });
 
   it('reads a cardio template with its distance and unit', () => {
@@ -279,17 +417,44 @@ describe('exerciseFromTemplate', () => {
   });
 });
 
-describe('templatePayloadFromDraft', () => {
-  it('writes a strength template the way the rotation has always stored one', () => {
-    const draft = emptyDraft({ title: 'Bench Press', sets: '3', reps: '8' });
+describe('templatePayloadFromDraft / draftFromTemplate', () => {
+  it('writes a strength template set by set, blank lines included', () => {
+    const draft = emptyDraft({
+      title: 'Bench Press',
+      setLines: [
+        { reps: '8', weight: '135' },
+        { reps: '', weight: '' },
+      ],
+    });
     expect(templatePayloadFromDraft('Push', draft)).toEqual({
       kind: 'template',
       day: 'Push',
       title: 'Bench Press',
       exerciseKind: 'strength',
-      targetSets: 3,
-      targetReps: 8,
+      plannedSets: [
+        { reps: 8, weight: 135 },
+        { reps: null, weight: null },
+      ],
     });
+  });
+
+  it('round-trips a strength template through the editor', () => {
+    const draft = emptyDraft({
+      title: 'Bench Press',
+      setLines: [
+        { reps: '8', weight: '135' },
+        { reps: '6', weight: '185' },
+      ],
+    });
+    expect(draftFromTemplate(makeEntry(1, templatePayloadFromDraft('Push', draft)))).toEqual(draft);
+  });
+
+  it('opens a template from before each set got its own line as that many lines', () => {
+    const old = makeEntry(1, { kind: 'template', day: 'Push', title: 'Bench Press', targetSets: 2, targetReps: 8 });
+    expect(draftFromTemplate(old).setLines).toEqual([
+      { reps: '8', weight: '' },
+      { reps: '8', weight: '' },
+    ]);
   });
 
   it('writes a cardio template round-trippable by exerciseFromTemplate', () => {
@@ -303,5 +468,6 @@ describe('templatePayloadFromDraft', () => {
     });
     const entry = makeEntry(1, templatePayloadFromDraft('Track', draft));
     expect(describeTarget(exerciseFromTemplate(entry))).toBe('8 x 100 m in 0:15');
+    expect(draftFromTemplate(entry)).toMatchObject({ sets: '8', distance: '100', minutes: '0', seconds: '15' });
   });
 });
