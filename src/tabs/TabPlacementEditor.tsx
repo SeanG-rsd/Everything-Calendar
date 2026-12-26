@@ -3,10 +3,12 @@ import { MAX_BOTTOM_NAV_TABS, TAB_DEFINITIONS } from '@/lib/tabs';
 import { resolveTabs } from '@/tabs/computeTabLayout';
 import { ROW_HEIGHT, TabPlacementRow } from '@/tabs/TabPlacementRow';
 import { useTabPreferencesContext } from '@/tabs/TabPreferencesContext';
+import { colors } from '@/theme/colors';
+import Ionicons from '@expo/vector-icons/Ionicons';
 import type { Href } from 'expo-router';
 import { useRouter } from 'expo-router';
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Text, View, type LayoutChangeEvent } from 'react-native';
+import { Pressable, Text, View, type LayoutChangeEvent } from 'react-native';
 import { useSharedValue } from 'react-native-reanimated';
 
 const defByKey = new Map(TAB_DEFINITIONS.map((def) => [def.key, def]));
@@ -186,6 +188,14 @@ export function TabPlacementEditor() {
           </View>
         )}
       </View>
+      <Pressable
+        onPress={() => router.push('/notifications' as Href)}
+        accessibilityRole="button"
+        className="mt-6 flex-row items-center gap-3 rounded-md border border-border px-3 py-3 active:bg-surface">
+        <Ionicons name="notifications-outline" size={20} color={colors.inkMuted} />
+        <Text className="flex-1 text-[15px] text-ink">Notifications</Text>
+        <Ionicons name="chevron-forward" size={18} color={colors.inkFaint} />
+      </Pressable>
     </View>
   );
 }

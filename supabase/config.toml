@@ -1,0 +1,5 @@
+project_id = "everything-calendar"
+
+# Called by pg_cron, which has no user session. The function checks its own secret.
+[functions.nudge]
+verify_jwt = false

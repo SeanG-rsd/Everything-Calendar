@@ -1,6 +1,6 @@
-import type { Entry } from '@/api/types';
-import { parseDateOnly, todayIso } from './date';
-import { daysBetween } from './quickDates';
+import type { Entry, EntryUpdate } from '@/api/types';
+import { formatDateOnly, parseDateOnly, todayIso } from './date';
+import { addDays, daysBetween } from './quickDates';
 
 export type Priority = 'low' | 'medium' | 'high';
 
@@ -77,23 +77,10 @@ export function taskCounts(tasks: Entry[]): { open: number; total: number } {
   };
 }
 
-/** "5" while everything's still open, "2/5" once some of them are done. */
-export function taskCountLabel(tasks: Entry[]): string {
-  const { open, total } = taskCounts(tasks);
-  return open === total ? String(total) : `${open}/${total}`;
-}
-
-/** Collapsed state lives on the section entry itself, so it survives leaving the tab. */
-export function isSectionCollapsed(entry: Entry): boolean {
-  return entry.payload.collapsed === true;
-}
-
 /**
- * The catch-all group at the foot of a sectioned list holds whatever is in no
- * section, so unlike a real section it has no entry of its own to carry a name
- * or a collapsed flag. A single `kind: 'prefs'` entry per module holds those
- * instead, written the first time either one is changed — which is what lets
- * the group be renamed like any other rather than being stuck as "General".
+ * The board's first column holds whatever is in no section, so unlike the rest
+ * it has no entry of its own to carry a name. A single `kind: 'prefs'` entry
+ * holds that instead, written the first time it's renamed.
  */
 export function isPrefsEntry(entry: Entry): boolean {
   return entry.payload.kind === 'prefs';
@@ -106,6 +93,126 @@ export function generalName(prefs: Entry | null): string {
   return typeof name === 'string' && name.trim() ? name : DEFAULT_GENERAL_NAME;
 }
 
-export function isGeneralCollapsed(prefs: Entry | null): boolean {
-  return prefs?.payload.generalCollapsed === true;
+/** 'HH:MM' (24h), only meaningful alongside a due date. */
+export function taskDueTime(entry: Entry): string | null {
+  const value = entry.payload.dueTime;
+  return typeof value === 'string' && /^\d{2}:\d{2}$/.test(value) ? value : null;
+}
+
+export function taskDescription(entry: Entry): string {
+  return typeof entry.payload.description === 'string' ? entry.payload.description : '';
+}
+
+export interface Subtask {
+  id: string;
+  title: string;
+  done: boolean;
+}
+
+export function taskSubtasks(entry: Entry): Subtask[] {
+  return Array.isArray(entry.payload.subtasks) ? (entry.payload.subtasks as Subtask[]) : [];
+}
+
+/**
+ * The due date carries the anchor, so "every Monday" is just `week` on a task
+ * due on a Monday — there's no separate weekday to keep in step with it.
+ */
+export type Repeat = 'day' | 'weekday' | 'week' | 'month' | 'year';
+
+export const REPEATS: Repeat[] = ['day', 'weekday', 'week', 'month', 'year'];
+
+export function taskRepeat(entry: Entry): Repeat | null {
+  const value = entry.payload.repeat;
+  return REPEATS.includes(value as Repeat) ? (value as Repeat) : null;
+}
+
+export function repeatLabel(repeat: Repeat, dueDate: string | null): string {
+  if (repeat === 'week' && dueDate) {
+    return `Every ${parseDateOnly(dueDate).toLocaleDateString(undefined, { weekday: 'long' })}`;
+  }
+  return `Every ${repeat}`;
+}
+
+/** `count` months on, held to the last day of a month too short for the anchor's day. */
+function addMonths(date: Date, count: number): Date {
+  const lastDay = new Date(date.getFullYear(), date.getMonth() + count + 1, 0).getDate();
+  return new Date(date.getFullYear(), date.getMonth() + count, Math.min(date.getDate(), lastDay));
+}
+
+/** The first occurrence after both the current due date and today, so catching up on a late one doesn't queue up more late ones. */
+export function nextOccurrence(repeat: Repeat, dueDate: string | null, today: string = todayIso()): string {
+  const start = parseDateOnly(dueDate ?? today);
+  // Each step counts from the original date: stepping from the previous result
+  // would let a clamped Feb 28 turn a "31st of the month" task into a 28th one.
+  for (let step = 1; ; step += 1) {
+    let next: Date;
+    if (repeat === 'month') next = addMonths(start, step);
+    else if (repeat === 'year') next = addMonths(start, step * 12);
+    else next = addDays(start, repeat === 'week' ? step * 7 : step);
+
+    if (repeat === 'weekday' && (next.getDay() === 0 || next.getDay() === 6)) continue;
+    const iso = formatDateOnly(next);
+    if (iso > today) return iso;
+  }
+}
+
+/**
+ * What ticking a task's checkbox writes. A repeating task never becomes `done`
+ * — it rolls on to its next date with its subtasks unticked, and remembers the
+ * day it was last completed so that day's tally can still count it.
+ */
+export function togglePatch(entry: Entry, today: string = todayIso()): EntryUpdate {
+  if (entry.status === 'done') return { status: 'active' };
+  const repeat = taskRepeat(entry);
+  if (!repeat) return { status: 'done' };
+  return {
+    payload: {
+      ...entry.payload,
+      dueDate: nextOccurrence(repeat, taskDueDate(entry), today),
+      subtasks: taskSubtasks(entry).map((subtask) => ({ ...subtask, done: false })),
+      lastCompleted: today,
+    },
+  };
+}
+
+export function formatDueTime(time: string): string {
+  const [hours, minutes] = time.split(':').map(Number);
+  return new Date(2000, 0, 1, hours, minutes).toLocaleTimeString(undefined, {
+    hour: 'numeric',
+    minute: '2-digit',
+  });
+}
+
+/** Finished tasks sink to the bottom of their column; the rest keep compareTasks' order. */
+export function compareBoardTasks(a: Entry, b: Entry): number {
+  const doneDiff = Number(a.status === 'done') - Number(b.status === 'done');
+  return doneDiff !== 0 ? doneDiff : compareTasks(a, b);
+}
+
+/** For the date-led Today/Upcoming lists: day, then time (untimed last), then the usual order. */
+export function compareByDue(a: Entry, b: Entry): number {
+  const key = (entry: Entry) => `${taskDueDate(entry) ?? '9999'} ${taskDueTime(entry) ?? '99:99'}`;
+  return key(a).localeCompare(key(b)) || compareTasks(a, b);
+}
+
+export function isSectionEntry(entry: Entry): boolean {
+  return entry.payload.kind === 'section';
+}
+
+export function sectionName(entry: Entry): string {
+  return typeof entry.payload.name === 'string' ? entry.payload.name : 'Section';
+}
+
+/** Falls back to id (creation order), which any renumbered order sits below — so new columns land last. */
+export function sectionOrder(entry: Entry): number {
+  return typeof entry.payload.sortOrder === 'number' ? entry.payload.sortOrder : entry.id;
+}
+
+export function sortedSections(entries: Entry[]): Entry[] {
+  return entries.filter(isSectionEntry).sort((a, b) => sectionOrder(a) - sectionOrder(b) || a.id - b.id);
+}
+
+/** Everything that's an actual to-do rather than the board's own bookkeeping. */
+export function isTodoEntry(entry: Entry): boolean {
+  return !isSectionEntry(entry) && !isPrefsEntry(entry);
 }

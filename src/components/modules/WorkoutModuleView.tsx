@@ -9,17 +9,16 @@ import {
   findDayEntry,
   isDayPaused,
   listDayEntries,
-  nextDayInRotation,
   nextDayOrder,
   reorderDays,
 } from '@/lib/workoutDays';
 import {
+  computeNextDay,
   describeTarget,
   draftFromExercise,
   exerciseFromDraft,
   exerciseFromTemplate,
   isSessionEntry,
-  rotationSessions,
   sessionExercises,
   sessionLabel,
   templatePayloadFromDraft,
@@ -45,16 +44,6 @@ const accentClasses = moduleClassNames[accentKey];
 
 function isTemplate(entry: Entry): boolean {
   return entry.payload.kind === 'template';
-}
-
-function computeNextDay(entries: Entry[], days: string[], activeDays: string[]): string | null {
-  const doneSessions = rotationSessions(entries).filter((e) => e.status === 'done');
-  const latest =
-    doneSessions.length === 0
-      ? null
-      : doneSessions.reduce((a, b) => (new Date(a.updated_at) > new Date(b.updated_at) ? a : b));
-  const lastDay = typeof latest?.payload.day === 'string' ? latest.payload.day : null;
-  return nextDayInRotation(days, activeDays, lastDay);
 }
 
 interface WorkoutModuleViewProps {

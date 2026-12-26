@@ -4,11 +4,8 @@ import {
   compareTasks,
   dueDateProximity,
   generalName,
-  isGeneralCollapsed,
   isPrefsEntry,
-  isSectionCollapsed,
   isTaskOverdue,
-  taskCountLabel,
   taskCounts,
   taskDueDate,
   taskPriority,
@@ -96,7 +93,7 @@ describe('compareTasks', () => {
   });
 });
 
-describe('taskCounts / taskCountLabel', () => {
+describe('taskCounts', () => {
   const tasks = [
     makeEntry(1, { title: 'a' }),
     makeEntry(2, { title: 'b' }, 'done'),
@@ -106,20 +103,6 @@ describe('taskCounts / taskCountLabel', () => {
   it('counts open tasks apart from the total', () => {
     expect(taskCounts(tasks)).toEqual({ open: 2, total: 3 });
     expect(taskCounts([])).toEqual({ open: 0, total: 0 });
-  });
-
-  it('labels a section with just the total until something is done', () => {
-    expect(taskCountLabel([makeEntry(1, {}), makeEntry(2, {})])).toBe('2');
-    expect(taskCountLabel(tasks)).toBe('2/3');
-    expect(taskCountLabel([makeEntry(1, {}, 'done')])).toBe('0/1');
-  });
-});
-
-describe('isSectionCollapsed', () => {
-  it('is true only for an explicit collapsed flag', () => {
-    expect(isSectionCollapsed(makeEntry(1, { kind: 'section', collapsed: true }))).toBe(true);
-    expect(isSectionCollapsed(makeEntry(2, { kind: 'section', collapsed: false }))).toBe(false);
-    expect(isSectionCollapsed(makeEntry(3, { kind: 'section' }))).toBe(false);
   });
 });
 
@@ -135,11 +118,5 @@ describe('the General group prefs', () => {
     expect(generalName(makeEntry(1, { kind: 'prefs' }))).toBe('General');
     expect(generalName(makeEntry(2, { kind: 'prefs', generalName: '  ' }))).toBe('General');
     expect(generalName(makeEntry(3, { kind: 'prefs', generalName: 'Errands' }))).toBe('Errands');
-  });
-
-  it('is expanded until collapsed', () => {
-    expect(isGeneralCollapsed(null)).toBe(false);
-    expect(isGeneralCollapsed(makeEntry(1, { kind: 'prefs' }))).toBe(false);
-    expect(isGeneralCollapsed(makeEntry(2, { kind: 'prefs', generalCollapsed: true }))).toBe(true);
   });
 });

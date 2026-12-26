@@ -1,11 +1,11 @@
 import type { TabKey } from '@/api/types';
-import { ChecklistModuleView } from '@/components/modules/ChecklistModuleView';
+import { GoalsTabView } from '@/components/goals/GoalsTabView';
 import { HealthTabView } from '@/components/modules/HealthTabView';
 import { ProjectsTabView } from '@/components/modules/ProjectsTabView';
 import { SavingsModuleView } from '@/components/modules/SavingsModuleView';
-import { TasksTabView } from '@/components/modules/TasksTabView';
 import { TotalsModuleView } from '@/components/modules/TotalsModuleView';
 import { WeightTabView } from '@/components/modules/WeightTabView';
+import { TaskBoardView } from '@/components/tasks/TaskBoardView';
 
 /**
  * Single place that maps a tab key to the view it renders — shared by each
@@ -15,9 +15,9 @@ import { WeightTabView } from '@/components/modules/WeightTabView';
 export function TabContent({ tabKey, action }: { tabKey: TabKey; action?: string }) {
   switch (tabKey) {
     case 'tasks':
-      return <TasksTabView />;
+      return <TaskBoardView />;
     case 'goals':
-      return <ChecklistModuleView moduleName="Long-Term Goals" />;
+      return <GoalsTabView />;
     case 'health':
       return <HealthTabView action={action} />;
     case 'daily-goals':

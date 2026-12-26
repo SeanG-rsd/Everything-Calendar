@@ -37,6 +37,13 @@
       "expo-sqlite",
       "expo-font",
       [
+        "expo-notifications",
+        {
+          "color": "#7EB6FF",
+          "defaultChannel": "default"
+        }
+      ],
+      [
         "expo-build-properties",
         {
           "ios": {

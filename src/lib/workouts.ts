@@ -1,4 +1,5 @@
 import type { Entry } from '@/api/types';
+import { nextDayInRotation } from './workoutDays';
 
 export type ExerciseKind = 'strength' | 'cardio';
 export type DistanceUnit = 'mi' | 'km' | 'm';
@@ -404,4 +405,15 @@ export function rotationSessions(entries: Entry[]): Entry[] {
   return entries.filter(
     (entry) => isSessionEntry(entry) && !isCustomSession(entry) && !isOffCycleSession(entry),
   );
+}
+
+/** The rotation day due after the last one finished. */
+export function computeNextDay(entries: Entry[], days: string[], activeDays: string[]): string | null {
+  const doneSessions = rotationSessions(entries).filter((e) => e.status === 'done');
+  const latest =
+    doneSessions.length === 0
+      ? null
+      : doneSessions.reduce((a, b) => (new Date(a.updated_at) > new Date(b.updated_at) ? a : b));
+  const lastDay = typeof latest?.payload.day === 'string' ? latest.payload.day : null;
+  return nextDayInRotation(days, activeDays, lastDay);
 }

@@ -5,7 +5,7 @@ import type { Entry } from '@/api/types';
  * module's regular logged entries, rather than a module-table column — the
  * modules API deliberately exposes no update path (see project memory
  * ec-default-modules), so per-module config rides in the entries table
- * instead, the same way SectionedChecklistView's sections do.
+ * instead, the same way the to-do board's sections do.
  */
 export function isGoalEntry(entry: Entry): boolean {
   return entry.payload.kind === 'goal';

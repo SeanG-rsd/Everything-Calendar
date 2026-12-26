@@ -5,7 +5,6 @@ import type { DataStore } from './types';
 
 const DEFAULT_MODULES: readonly (readonly [string, ModuleCategory])[] = [
   ['To-Dos', 'list'],
-  ['Homework', 'list'],
   ['Long-Term Goals', 'list'],
   ['Daily Diet', 'totals'],
   ['Water', 'totals'],
@@ -14,6 +13,7 @@ const DEFAULT_MODULES: readonly (readonly [string, ModuleCategory])[] = [
   ['Savings Goals', 'totals'],
   ['Projects', 'list'],
   ['Weight', 'totals'],
+  ['Year Goals', 'list'],
 ];
 
 interface SeedEntry {
@@ -26,11 +26,6 @@ const DEFAULT_ENTRIES: Readonly<Record<string, readonly SeedEntry[]>> = {
     { status: 'active', payload: { title: 'Buy groceries' } },
     { status: 'done', payload: { title: 'Reply to emails' } },
     { status: 'active', payload: { title: 'Walk the dog' } },
-  ],
-  Homework: [
-    { status: 'active', payload: { title: 'Finish math worksheet' } },
-    { status: 'active', payload: { title: 'Read chapter 4' } },
-    { status: 'done', payload: { title: 'Submit lab report' } },
   ],
   'Long-Term Goals': [
     { status: 'active', payload: { title: 'Learn to play guitar' } },
@@ -151,5 +146,54 @@ export async function ensureWorkoutDaySeeds(store: DataStore): Promise<void> {
 
   for (const name of legacyDayNames) {
     await store.insertEntry({ module_id: module.id, status: 'active', payload: { kind: 'day', name } });
+  }
+}
+
+const HOMEWORK_COLUMN_NAME = 'Homework';
+
+/**
+ * Homework used to be a second list beside To-Dos; the Tasks tab is now one
+ * board, so its tasks move into a "Homework" column there. Sections it had of
+ * its own don't survive as columns — each task keeps the section's name in its
+ * description instead. Nothing is left behind to move once it has run, so it
+ * no-ops on every later launch and never brings back a column since deleted.
+ */
+export async function moveHomeworkIntoBoard(store: DataStore): Promise<void> {
+  const homework = await store.getModuleByName('Homework');
+  const todos = await store.getModuleByName('To-Dos');
+  if (!homework || !todos) return;
+
+  const entries = await store.listEntries({ module_id: homework.id, limit: ALL_ENTRIES_LIMIT });
+  const isBookkeeping = (kind: unknown) => kind === 'section' || kind === 'prefs';
+  const tasks = entries.filter((entry) => !isBookkeeping(entry.payload.kind));
+
+  if (tasks.length > 0) {
+    const existing = await store.listEntries({ module_id: todos.id, limit: ALL_ENTRIES_LIMIT });
+    const column =
+      existing.find((e) => e.payload.kind === 'section' && e.payload.name === HOMEWORK_COLUMN_NAME) ??
+      (await store.insertEntry({
+        module_id: todos.id,
+        payload: { kind: 'section', name: HOMEWORK_COLUMN_NAME },
+      }));
+
+    for (const task of tasks) {
+      const { sectionId, ...payload } = task.payload;
+      const oldSection = entries.find((e) => e.payload.kind === 'section' && e.id === sectionId);
+      await store.insertEntry({
+        module_id: todos.id,
+        status: task.status,
+        payload: {
+          ...(oldSection ? { description: oldSection.payload.name } : {}),
+          ...payload,
+          sectionId: column.id,
+        },
+      });
+      await store.deleteEntry(task.id);
+    }
+  }
+
+  // Only once every task is safely across: the old sections and preferences.
+  for (const entry of entries) {
+    if (isBookkeeping(entry.payload.kind)) await store.deleteEntry(entry.id);
   }
 }
