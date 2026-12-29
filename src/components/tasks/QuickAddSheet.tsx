@@ -1,6 +1,8 @@
+import type { Effort } from '@/lib/projects';
 import { parseQuickAdd } from '@/lib/quickAdd';
 import { repeatLabel, type Priority } from '@/lib/tasks';
 import { colors } from '@/theme/colors';
+import { effortOption, TASK_EFFORTS } from '@/theme/taskEffort';
 import { TODO_PRIORITIES, todoPriority } from '@/theme/todoPriority';
 import Ionicons from '@expo/vector-icons/Ionicons';
 import { useState } from 'react';
@@ -15,6 +17,8 @@ export interface ColumnOption {
   /** null is the board's first, section-less column. */
   id: number | null;
   name: string;
+  /** Only a project's to-dos are labelled with their effort. */
+  isProject: boolean;
 }
 
 interface QuickAddSheetProps {
@@ -31,6 +35,7 @@ export function QuickAddSheet({ columns, initialColumnId, initialDueDate, onAdd,
   // Undefined until picked by hand, so what's typed keeps driving them till then.
   const [pickedDate, setPickedDate] = useState<string | null | undefined>(undefined);
   const [pickedPriority, setPickedPriority] = useState<Priority | null | undefined>(undefined);
+  const [effort, setEffort] = useState<Effort | null>(null);
   const [pickerOpen, setPickerOpen] = useState(false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -44,12 +49,18 @@ export function QuickAddSheet({ columns, initialColumnId, initialDueDate, onAdd,
   const repeat = dueDate ? parsed.repeat : null;
   const priority = pickedPriority !== undefined ? pickedPriority : parsed.priority;
   const targetColumnId = parsed.sectionId ?? columnId;
+  const isProject = columns.some((column) => column.isProject && column.id === targetColumnId);
   const priorityOption = todoPriority(priority);
   const canAdd = parsed.title !== '' && !saving;
 
   function cyclePriority() {
     const index = TODO_PRIORITIES.indexOf(priorityOption);
     setPickedPriority(TODO_PRIORITIES[(index + 1) % TODO_PRIORITIES.length].value);
+  }
+
+  function cycleEffort() {
+    const index = TASK_EFFORTS.indexOf(effortOption(effort));
+    setEffort(TASK_EFFORTS[(index + 1) % TASK_EFFORTS.length].value);
   }
 
   async function handleAdd() {
@@ -64,6 +75,7 @@ export function QuickAddSheet({ columns, initialColumnId, initialDueDate, onAdd,
           ...(dueDate ? { dueDate } : {}),
           ...(dueTime ? { dueTime } : {}),
           ...(repeat ? { repeat } : {}),
+          ...(isProject && effort ? { effort } : {}),
         },
         targetColumnId,
       );
@@ -71,6 +83,7 @@ export function QuickAddSheet({ columns, initialColumnId, initialDueDate, onAdd,
       setText('');
       setPickedDate(undefined);
       setPickedPriority(undefined);
+      setEffort(null);
     } catch (err) {
       setError((err as Error).message ?? 'Something went wrong.');
     } finally {
@@ -108,6 +121,15 @@ export function QuickAddSheet({ columns, initialColumnId, initialDueDate, onAdd,
             selected={priority != null}
             onPress={cyclePriority}
           />
+          {isProject && (
+            <Chip
+              icon="hourglass-outline"
+              label={effort ? effortOption(effort).label : 'Effort'}
+              color={effort ? effortOption(effort).color : undefined}
+              selected={effort != null}
+              onPress={cycleEffort}
+            />
+          )}
           {repeat && (
             <View className="flex-row items-center gap-1">
               <Ionicons name="repeat" size={14} color={colors.inkMuted} />

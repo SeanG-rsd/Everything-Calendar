@@ -14,7 +14,11 @@ const none: SummaryEntries = { todos: [], dailyGoals: [], diet: [], weight: [], 
 it('describes an empty app without falling over', () => {
   expect(buildSummary(none, NOW)).toEqual({
     day: '2027-01-06', tasks: [], doneToday: 0, dailyGoals: [], calories: null, lastWeighIn: null,
-    workout: { next: null, doneToday: false }, yearGoals: { count: 0, percent: 0, titles: [] },
+    workout: {
+      next: null, doneToday: false,
+      gym: { done: 0, goal: 6, doneToday: false }, cardio: { done: 0, goal: 3, doneToday: false },
+    },
+    yearGoals: { count: 0, percent: 0, titles: [] },
   });
 });
 
@@ -39,6 +43,8 @@ it("counts only today's progress", () => {
     workout: [
       entry({ kind: 'day', name: 'Push' }), entry({ kind: 'day', name: 'Pull' }),
       entry({ kind: 'session', day: 'Push' }, 'done'),
+      entry({ kind: 'session', day: 'Running', custom: true, workoutType: 'cardio' }, 'done', YESTERDAY),
+      entry({ kind: 'weeklyGoals', gym: 5, cardio: 2 }),
     ],
   }, NOW);
 
@@ -47,7 +53,10 @@ it("counts only today's progress", () => {
   expect(summary.dailyGoals.map((goal) => goal.current)).toEqual([5, 0]);
   expect(summary.calories).toEqual({ eaten: 400, goal: 2500 });
   expect(summary.lastWeighIn).toBe('2027-01-05');
-  expect(summary.workout).toEqual({ next: 'Pull', doneToday: true });
+  expect(summary.workout).toEqual({
+    next: 'Pull', doneToday: true,
+    gym: { done: 1, goal: 5, doneToday: true }, cardio: { done: 1, goal: 2, doneToday: false },
+  });
 });
 
 it('schedules timed, unfinished, future tasks only', () => {

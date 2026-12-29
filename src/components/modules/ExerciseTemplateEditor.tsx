@@ -7,6 +7,7 @@ import { useEffect, useRef, useState } from 'react';
 import { Pressable, Text, TextInput, View } from 'react-native';
 import { Button } from '../ui/Button';
 import { ErrorBanner } from '../ui/ErrorBanner';
+import { NextFieldGroup } from '../ui/NextField';
 import { inputBaseClassName } from '../ui/TextField';
 import { ExerciseInputs, KindToggle } from './ExerciseInputs';
 
@@ -211,27 +212,31 @@ export function ExerciseTemplateEditor({
                   </Pressable>
                 </View>
               </View>
-              {templates
-                .filter((t) => t.payload.day === day)
-                .map((t) => (
-                  <View key={t.id} className="gap-3 rounded-md border border-border bg-surface p-3">
-                    <View className="flex-row items-center justify-between gap-2">
-                      <Text className="flex-1 text-sm font-semibold text-ink">{templateTitle(t)}</Text>
-                      <Pressable
-                        onPress={() => {
-                          flushSaves();
-                          onDeleteExercise(t);
-                        }}
-                        hitSlop={8}>
-                        <Text className="text-xs text-danger">Delete</Text>
-                      </Pressable>
+              {/* A group each, so Next stops at the end of one workout instead of editing the one below. */}
+              <NextFieldGroup>
+                {templates
+                  .filter((t) => t.payload.day === day)
+                  .map((t, position) => (
+                    <View key={t.id} className="gap-3 rounded-md border border-border bg-surface p-3">
+                      <View className="flex-row items-center justify-between gap-2">
+                        <Text className="flex-1 text-sm font-semibold text-ink">{templateTitle(t)}</Text>
+                        <Pressable
+                          onPress={() => {
+                            flushSaves();
+                            onDeleteExercise(t);
+                          }}
+                          hitSlop={8}>
+                          <Text className="text-xs text-danger">Delete</Text>
+                        </Pressable>
+                      </View>
+                      <ExerciseInputs
+                        draft={edits[t.id] ?? draftFromTemplate(t)}
+                        onChange={(patch) => editExercise(t, patch)}
+                        position={position}
+                      />
                     </View>
-                    <ExerciseInputs
-                      draft={edits[t.id] ?? draftFromTemplate(t)}
-                      onChange={(patch) => editExercise(t, patch)}
-                    />
-                  </View>
-                ))}
+                  ))}
+              </NextFieldGroup>
               <View className="gap-2">
                 <TextInput
                   className={`${inputBaseClassName} px-3 py-2`}

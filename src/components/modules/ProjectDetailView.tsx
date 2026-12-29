@@ -382,7 +382,7 @@ export function ProjectDetailView({ projectId }: ProjectDetailViewProps) {
       {taskModal && entry && (
         <TaskModals
           modal={taskModal}
-          columns={[{ id: projectId, name: projectTitle(entry) }]}
+          columns={[{ id: projectId, name: projectTitle(entry), isProject: true }]}
           onSave={saveTask}
           onRemove={(task) => remove(task.id)}
           run={runTaskAction}

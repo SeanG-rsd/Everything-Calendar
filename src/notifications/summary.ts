@@ -5,6 +5,7 @@ import { localDateKey } from '@/lib/dates';
 import { workoutDoneDates } from '@/lib/healthHistory';
 import { sumField } from '@/lib/logTotals';
 import { compareByDue, isTodoEntry, taskDueDate, taskDueTime, taskPriority, taskTitle } from '@/lib/tasks';
+import { weekProgress, type WeekProgress } from '@/lib/weeklyWorkouts';
 import { entryDate, weightLogsSorted } from '@/lib/weight';
 import { dayName, isDayPaused, listDayEntries } from '@/lib/workoutDays';
 import { computeNextDay } from '@/lib/workouts';
@@ -18,7 +19,8 @@ export interface DaySummary {
   dailyGoals: { title: string; current: number; target: number; unit: string }[];
   calories: { eaten: number; goal: number } | null;
   lastWeighIn: string | null;
-  workout: { next: string | null; doneToday: boolean };
+  /** `doneToday` is either kind; `gym` and `cardio` are each one's week so far. */
+  workout: { next: string | null; doneToday: boolean; gym: WeekProgress; cardio: WeekProgress };
   yearGoals: { count: number; percent: number; titles: string[] };
 }
 
@@ -85,7 +87,11 @@ export function buildSummary(entries: SummaryEntries, now: Date = new Date()): D
       })),
     calories: calorieGoal ? { eaten: sumField(meals, 'calories'), goal: calorieGoal } : null,
     lastWeighIn: weighIns.length > 0 ? entryDate(weighIns[weighIns.length - 1]) : null,
-    workout: { next: nextWorkout, doneToday: workoutDoneDates(entries.workout).has(day) },
+    workout: {
+      next: nextWorkout,
+      doneToday: workoutDoneDates(entries.workout).has(day),
+      ...weekProgress(entries.workout, now),
+    },
     yearGoals: {
       count: yearGoals.length,
       percent: Math.round(averageProgress(yearGoals.map((goal) => goal.reading)) * 100),

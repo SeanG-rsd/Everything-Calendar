@@ -1,6 +1,6 @@
 import type { Entry } from '@/api/types';
 import { todayIso } from '@/lib/date';
-import { taskColumnId } from '@/lib/projects';
+import { taskColumnId, taskEffort } from '@/lib/projects';
 import {
   formatDueTime,
   REPEATS,
@@ -15,6 +15,7 @@ import {
   type Repeat,
 } from '@/lib/tasks';
 import { colors } from '@/theme/colors';
+import { TASK_EFFORTS } from '@/theme/taskEffort';
 import { TODO_PRIORITIES } from '@/theme/todoPriority';
 import Ionicons from '@expo/vector-icons/Ionicons';
 import DateTimePicker, { type DateTimePickerEvent } from '@react-native-community/datetimepicker';
@@ -83,6 +84,7 @@ export function TaskDetail({ entry, columns, onSave, onDelete }: TaskDetailProps
     entry.payload.remindMinutes === undefined ? 0 : (entry.payload.remindMinutes as number | null),
   );
   const [priority, setPriority] = useState(taskPriority(entry));
+  const [effort, setEffort] = useState(taskEffort(entry));
   const [repeat, setRepeat] = useState<Repeat | null>(taskRepeat(entry));
   const [subtasks, setSubtasks] = useState(taskSubtasks(entry));
   const [newSubtask, setNewSubtask] = useState('');
@@ -90,6 +92,8 @@ export function TaskDetail({ entry, columns, onSave, onDelete }: TaskDetailProps
   const [timePickerOpen, setTimePickerOpen] = useState(false);
   const [confirmingDelete, setConfirmingDelete] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
+  const isProject = columns.some((column) => column.isProject && column.id === columnId);
 
   function withNewSubtask() {
     const text = newSubtask.trim();
@@ -146,6 +150,7 @@ export function TaskDetail({ entry, columns, onSave, onDelete }: TaskDetailProps
           dueTime,
           remindMinutes,
           priority,
+          ...(isProject ? { effort } : {}),
           repeat,
           // Whatever's still in the "add" field counts: Done shouldn't throw it away.
           subtasks: withNewSubtask(),
@@ -333,6 +338,22 @@ export function TaskDetail({ entry, columns, onSave, onDelete }: TaskDetailProps
             ))}
           </View>
         </Field>
+
+        {isProject && (
+          <Field label="Effort">
+            <View className="flex-row flex-wrap gap-2">
+              {TASK_EFFORTS.map((option) => (
+                <Chip
+                  key={option.label}
+                  label={option.label}
+                  color={option.color}
+                  selected={effort === option.value}
+                  onPress={() => setEffort(option.value)}
+                />
+              ))}
+            </View>
+          </Field>
+        )}
 
         <Button variant="secondary" onPress={() => setConfirmingDelete(true)}>
           Delete task

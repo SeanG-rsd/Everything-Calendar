@@ -1,8 +1,9 @@
 import { describeSet, nextSetLine, setLineDraft, type SetLine, type SetLineDraft } from '@/lib/workouts';
 import { colors } from '@/theme/colors';
 import Ionicons from '@expo/vector-icons/Ionicons';
-import { Pressable, Text, TextInput, View } from 'react-native';
+import { Pressable, Text, View } from 'react-native';
 import { Button } from '../ui/Button';
+import { NextFieldInput } from '../ui/NextField';
 import { inputBaseClassName } from '../ui/TextField';
 
 // Shared by the header and every row, so the columns line up.
@@ -48,13 +49,15 @@ interface SetTableProps {
    * Left off in the routine editor, where the lines are the plan itself.
    */
   expected?: SetLine[];
+  /** Which exercise of the workout this is, for the keyboard's Next button. */
+  position: number;
 }
 
 /**
  * A strength exercise's sets, one editable line each — how a routine is
  * planned and how a workout is logged alike, so the two read the same.
  */
-export function SetTable({ lines, onChange, expected }: SetTableProps) {
+export function SetTable({ lines, onChange, expected, position }: SetTableProps) {
   const showExpected = hasPlan(expected);
 
   function updateLine(index: number, patch: Partial<SetLineDraft>) {
@@ -82,19 +85,25 @@ export function SetTable({ lines, onChange, expected }: SetTableProps) {
                 <Text className="text-center text-sm text-ink-muted">{planText ?? '—'}</Text>
               </Pressable>
             )}
-            <TextInput
+            <NextFieldInput
+              section={position}
+              place={index * 2}
               className={`${inputBaseClassName} flex-1 px-2 py-1.5 text-center`}
               placeholderTextColor={colors.inkFaint}
               keyboardType="numeric"
+              selectTextOnFocus
               value={line.weight}
               onChangeText={(text) => updateLine(index, { weight: text })}
               placeholder={numberHint(plan?.weight)}
               accessibilityLabel={`Set ${index + 1} weight`}
             />
-            <TextInput
+            <NextFieldInput
+              section={position}
+              place={index * 2 + 1}
               className={`${inputBaseClassName} flex-1 px-2 py-1.5 text-center`}
               placeholderTextColor={colors.inkFaint}
               keyboardType="numeric"
+              selectTextOnFocus
               value={line.reps}
               onChangeText={(text) => updateLine(index, { reps: text })}
               placeholder={numberHint(plan?.reps)}

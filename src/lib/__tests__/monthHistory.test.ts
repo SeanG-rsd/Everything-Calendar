@@ -49,12 +49,19 @@ function cellFor(date: string, sources = NO_SOURCES, today = NOTHING_TODAY) {
 }
 
 describe('monthCells', () => {
-  it('pads out to whole weeks starting on a Sunday', () => {
+  it('pads out to whole weeks starting on a Monday', () => {
     const cells = cellsFor();
 
     expect(cells.length % 7).toBe(0);
-    expect(parseDateOnly(cells[0].date).getDay()).toBe(0);
-    expect(parseDateOnly(cells[cells.length - 1].date).getDay()).toBe(6);
+    expect(parseDateOnly(cells[0].date).getDay()).toBe(1);
+    expect(parseDateOnly(cells[cells.length - 1].date).getDay()).toBe(0);
+  });
+
+  it('gives a month that starts on a Sunday a first row for it', () => {
+    const cells = cellsFor(NO_SOURCES, NOTHING_TODAY, new Date(2026, 10, 1)); // 1 November is a Sunday
+
+    expect(cells[6].date).toBe('2026-11-01');
+    expect(cells.filter((cell) => cell.inMonth)).toHaveLength(30);
   });
 
   it('marks exactly the month’s own days as in-month, and the padding as not', () => {

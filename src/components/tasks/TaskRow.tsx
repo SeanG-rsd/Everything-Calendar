@@ -1,5 +1,6 @@
 import type { Entry } from '@/api/types';
 import { formatDateDisplay } from '@/lib/date';
+import { taskEffort } from '@/lib/projects';
 import {
   dueDateProximity,
   formatDueTime,
@@ -14,6 +15,7 @@ import {
   type DueDateProximity,
 } from '@/lib/tasks';
 import { colors, moduleAccents } from '@/theme/colors';
+import { effortOption } from '@/theme/taskEffort';
 import { todoPriority } from '@/theme/todoPriority';
 import Ionicons from '@expo/vector-icons/Ionicons';
 import { Pressable, Text, View } from 'react-native';
@@ -70,6 +72,8 @@ export function TaskRow({ entry, columnName, onToggle, onPress, onLongPress }: T
   const description = taskDescription(entry);
   const dueDate = taskDueDate(entry);
   const subtasks = taskSubtasks(entry);
+  const effort = taskEffort(entry);
+  const effortColor = done ? colors.inkFaint : effortOption(effort).color;
   const dateColor =
     !dueDate || (done && !isTaskOverdue(entry)) ? colors.inkFaint : DATE_COLORS[dueDateProximity(dueDate)];
 
@@ -90,8 +94,16 @@ export function TaskRow({ entry, columnName, onToggle, onPress, onLongPress }: T
             {description}
           </Text>
         )}
-        {(dueDate || subtasks.length > 0 || columnName) && (
+        {(effort || dueDate || subtasks.length > 0 || columnName) && (
           <View className="flex-row flex-wrap items-center gap-x-3 gap-y-1">
+            {effort && (
+              // Filled in, so its colour isn't read as the due date's beside it.
+              <View className="rounded px-1.5 py-0.5" style={{ backgroundColor: `${effortColor}22` }}>
+                <Text className="text-xs" style={{ color: effortColor }}>
+                  {effortOption(effort).label}
+                </Text>
+              </View>
+            )}
             {dueDate && (
               <View className="flex-row items-center gap-1">
                 <Ionicons name="calendar-outline" size={12} color={dateColor} />

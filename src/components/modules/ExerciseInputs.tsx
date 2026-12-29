@@ -7,7 +7,8 @@ import {
 } from '@/lib/workouts';
 import type { ModuleAccentKey } from '@/theme/colors';
 import { moduleClassNames } from '@/theme/moduleClassNames';
-import { Pressable, Text, TextInput, View } from 'react-native';
+import { Pressable, Text, View } from 'react-native';
+import { NextFieldInput } from '../ui/NextField';
 import { inputBaseClassName } from '../ui/TextField';
 import { SetTable } from './SetTable';
 
@@ -53,20 +54,26 @@ interface FieldProps {
   value: string;
   onChangeText: (text: string) => void;
   className: string;
+  section: number;
+  place: number;
 }
 
 /**
  * Labelled above rather than by placeholder: the placeholder disappears the
  * moment a number is typed, and cardio puts five unmarked boxes in a row.
  */
-function Field({ label, value, onChangeText, className }: FieldProps) {
+function Field({ label, value, onChangeText, className, section, place }: FieldProps) {
   return (
     <View className="gap-1">
       <Text className="text-xs text-ink-muted">{label}</Text>
-      <TextInput
+      <NextFieldInput
+        section={section}
+        place={place}
+        accessibilityLabel={label}
         className={`${inputBaseClassName} px-2 py-1.5 text-center ${className}`}
         placeholderTextColor="#626B7A"
         keyboardType="numeric"
+        selectTextOnFocus
         value={value}
         onChangeText={onChangeText}
       />
@@ -82,6 +89,10 @@ interface ExerciseInputsProps {
    * sets. Left off in the routine editor, where the numbers are the plan.
    */
   target?: SessionExercise;
+  /** For cardio logged as a workout of its own, which isn't done in sets. */
+  hideSets?: boolean;
+  /** Which exercise of the workout this is, so the keyboard's Next button carries on from one to the next. */
+  position?: number;
 }
 
 /**
@@ -90,25 +101,37 @@ interface ExerciseInputsProps {
  * wherever it's entered. Cardio's wrap rather than scroll: its five controls
  * don't fit one line on a narrow phone inside a modal.
  */
-export function ExerciseInputs({ draft, onChange, target }: ExerciseInputsProps) {
+export function ExerciseInputs({ draft, onChange, target, hideSets = false, position = 0 }: ExerciseInputsProps) {
   if (draft.exerciseKind !== 'cardio') {
     return (
       <SetTable
         lines={draft.setLines}
         onChange={(setLines) => onChange({ setLines })}
         expected={target ? plannedSetsOf(target) : undefined}
+        position={position}
       />
     );
   }
 
   return (
     <View className="flex-row flex-wrap items-end gap-2">
-      <Field label="Sets" value={draft.sets} onChangeText={(t) => onChange({ sets: t })} className="w-14" />
+      {!hideSets && (
+        <Field
+          label="Sets"
+          value={draft.sets}
+          onChangeText={(t) => onChange({ sets: t })}
+          className="w-14"
+          section={position}
+          place={0}
+        />
+      )}
       <Field
         label="Distance"
         value={draft.distance}
         onChangeText={(t) => onChange({ distance: t })}
         className="w-16"
+        section={position}
+        place={1}
       />
       <Pressable
         onPress={() => onChange({ distanceUnit: nextDistanceUnit(draft.distanceUnit) })}
@@ -120,12 +143,16 @@ export function ExerciseInputs({ draft, onChange, target }: ExerciseInputsProps)
         value={draft.minutes}
         onChangeText={(t) => onChange({ minutes: t })}
         className="w-14"
+        section={position}
+        place={2}
       />
       <Field
         label="Sec"
         value={draft.seconds}
         onChangeText={(t) => onChange({ seconds: t })}
         className="w-14"
+        section={position}
+        place={3}
       />
     </View>
   );

@@ -25,6 +25,13 @@ export interface NudgeSettings {
   off: string[];
 }
 
+/** One kind of workout's week so far, Monday to Sunday. */
+export interface WorkoutWeek {
+  done: number;
+  goal: number;
+  doneToday: boolean;
+}
+
 /** What the phone last knew. Mirrors DaySummary in src/notifications/summary.ts. */
 export interface DaySummary {
   day: string;
@@ -33,7 +40,8 @@ export interface DaySummary {
   dailyGoals: { title: string; current: number; target: number; unit: string }[];
   calories: { eaten: number; goal: number } | null;
   lastWeighIn: string | null;
-  workout: { next: string | null; doneToday: boolean };
+  /** App versions from before weekly goals send neither `gym` nor `cardio`. */
+  workout: { next: string | null; doneToday: boolean; gym?: WorkoutWeek; cardio?: WorkoutWeek };
   yearGoals: { count: number; percent: number; titles: string[] };
 }
 
@@ -119,6 +127,49 @@ function daysBetween(from: string, to: string): number {
   return Math.round((Date.parse(`${to}T00:00Z`) - Date.parse(`${from}T00:00Z`)) / 86_400_000);
 }
 
+/** Monday 0 … Sunday 6. */
+function weekdayIndex(day: string): number {
+  return (new Date(`${day}T00:00Z`).getUTCDay() + 6) % 7;
+}
+
+interface WorkoutNeed {
+  type: 'gym' | 'cardio';
+  done: number;
+  /** 0 when the app didn't say, being too old to have weekly goals. */
+  goal: number;
+  behind: boolean;
+}
+
+/**
+ * The workouts today still calls for if the week's goals are to be met. A kind
+ * already done today, or ahead of an even pace through the week, isn't one.
+ */
+export function workoutNeeds(summary: DaySummary, day: string): WorkoutNeed[] {
+  const { next, gym, cardio, doneToday } = summary.workout;
+  const fresh = summary.day === day;
+  if (!gym && !cardio) {
+    return next != null && !(fresh && doneToday) ? [{ type: 'gym', done: 0, goal: 0, behind: false }] : [];
+  }
+
+  const daysGone = weekdayIndex(day);
+  const daysLeft = 7 - daysGone;
+  // Last week's workouts say nothing about this week.
+  const sameWeek = daysBetween(summary.day, day) <= daysGone;
+
+  function need(type: 'gym' | 'cardio', week: WorkoutWeek | undefined): WorkoutNeed[] {
+    if (!week || (fresh && week.doneToday)) return [];
+    const done = sameWeek ? week.done : 0;
+    const left = week.goal - done;
+    if (left <= 0) return [];
+    // Short of where an even pace had it by last night, or with no days left to skip.
+    const behind = done < Math.floor((week.goal * daysGone) / 7) || left >= daysLeft;
+    const dueToday = done < Math.ceil((week.goal * (daysGone + 1)) / 7);
+    return behind || dueToday ? [{ type, done, goal: week.goal, behind }] : [];
+  }
+  // With no rotation, or all of it paused, there's no gym workout to suggest.
+  return [...(next != null ? need('gym', gym) : []), ...need('cardio', cardio)];
+}
+
 interface Facts {
   task: string;
   open: number;
@@ -132,6 +183,11 @@ interface Facts {
   calorieGoal: string;
   caloriesLeft: string;
   workout: string;
+  workoutNeed: WorkoutNeed | null;
+  /** Of the need above. */
+  workoutsLeft: number;
+  bothBehind: boolean;
+  weekDaysLeft: number;
   yearGoal: string;
   yearPercent: number;
   daysAway: number;
@@ -155,6 +211,10 @@ function t(
   const fn = (value: string | ((f: Facts) => string)) => (typeof value === 'string' ? () => value : value);
   return { id, title: fn(title), body: fn(body), ...extra };
 }
+
+const onPace = (type: WorkoutNeed['type']) => (f: Facts) => f.workoutNeed?.type === type && !f.workoutNeed.behind;
+const behind = (type: WorkoutNeed['type']) => (f: Facts) => f.workoutNeed?.type === type && f.workoutNeed.behind;
+const score = (f: Facts) => `${f.workoutNeed?.done} of ${f.workoutNeed?.goal}`;
 
 const TEMPLATES: Record<Category, Template[]> = {
   morning: [
@@ -202,11 +262,21 @@ const TEMPLATES: Record<Category, Template[]> = {
     t('goals-6', 'No zero days', (f) => `Get "${f.goal}" moving before today's over.`, { tone: 'direct' }),
   ],
   workout: [
-    t('workout-1', (f) => `${f.workout} day`, 'When are you training today?', { tone: 'gentle' }),
-    t('workout-2', 'Workout still open', (f) => `${f.workout} is next in your rotation.`),
-    t('workout-3', 'Get moving', (f) => `The hardest set of ${f.workout} is putting your shoes on.`),
-    t('workout-4', "Don't skip it", (f) => `${f.workout} is waiting. A short session still counts.`, { tone: 'direct' }),
-    t('workout-5', 'Gym or excuses?', (f) => `${f.workout} isn't logged yet.`, { tone: 'direct' }),
+    t('workout-1', (f) => `${f.workout} day`, 'When are you training today?', { tone: 'gentle', when: onPace('gym') }),
+    t('workout-2', 'Workout still open', (f) => `${f.workout} is next in your rotation.`, { when: onPace('gym') }),
+    t('workout-3', 'Get moving', (f) => `The hardest set of ${f.workout} is putting your shoes on.`, { when: onPace('gym') }),
+    t('workout-4', "Don't skip it", (f) => `${f.workout} is waiting. A short session still counts.`, { tone: 'direct', when: (f) => behind('gym')(f) || f.workoutNeed?.goal === 0 }),
+    t('workout-5', 'Gym or excuses?', (f) => `${f.workout} isn't logged yet.`, { tone: 'direct', when: (f) => behind('gym')(f) || f.workoutNeed?.goal === 0 }),
+    t('workout-6', (f) => `Gym: ${score(f)} this week`, (f) => `You're on pace. ${f.workout} keeps it that way.`, { when: (f) => onPace('gym')(f) && f.workoutNeed!.goal > 0 }),
+    t('workout-7', (f) => `${score(f)} gym workouts`, (f) => `${f.workoutsLeft} to go and ${plural(f.weekDaysLeft, 'day')} left this week. ${f.workout} is up.`, { when: behind('gym') }),
+    t('workout-8', 'The gym needs you today', (f) => `You're at ${score(f)} for the week. Get ${f.workout} done.`, { when: behind('gym') }),
+    t('workout-9', 'Your week is slipping', (f) => `${plural(f.workoutsLeft, 'gym workout')} left. ${f.workout} today makes it ${f.workoutsLeft - 1}.`, { when: behind('gym') }),
+    t('cardio-1', (f) => `Cardio: ${score(f)} this week`, 'Up for a run, ride or swim today?', { when: onPace('cardio') }),
+    t('cardio-2', 'Good day for some cardio?', (f) => `One today makes it ${f.workoutNeed!.done + 1} of ${f.workoutNeed!.goal} this week.`, { when: onPace('cardio') }),
+    t('cardio-3', (f) => `${score(f)} cardio workouts`, (f) => `${f.workoutsLeft} to go and ${plural(f.weekDaysLeft, 'day')} left this week. Run, ride or swim?`, { when: behind('cardio') }),
+    t('cardio-4', 'Cardio is falling behind', (f) => `You're at ${score(f)} for the week. Even a short one counts.`, { when: behind('cardio') }),
+    t('cardio-5', 'Get your heart rate up', (f) => `${plural(f.workoutsLeft, 'cardio workout')} left this week. Do one today.`, { when: behind('cardio') }),
+    t('both-1', 'Make today count twice', (f) => `Gym and cardio are both behind this week. ${f.workout}, then a quick run?`, { when: (f) => f.bothBehind }),
   ],
   praise: [
     t('praise-1', 'List cleared', (f) => `${plural(f.done, 'task')} done and nothing left for today. Nice work.`),
@@ -247,7 +317,7 @@ const URLS: Record<Category, string> = {
 };
 
 const DAILY_LIMIT: Record<Category, number> = {
-  morning: 1, weight: 2, todos: 4, calories: 3, dailyGoals: 3, workout: 2, praise: 1, wrapUp: 1, yearGoals: 1, away: 1,
+  morning: 1, weight: 2, todos: 4, calories: 3, dailyGoals: 3, workout: 3, praise: 1, wrapUp: 1, yearGoals: 1, away: 1,
 };
 
 const NO_REPEAT_DAYS = 4;
@@ -296,7 +366,9 @@ export function planNudge({ settings, summary, sent, now, timeZone, rand = Math.
   const goalsLeft = goals.filter((goal) => goal.current < goal.target);
   const eaten = fresh ? (summary.calories?.eaten ?? 0) : 0;
   const calorieGoal = summary.calories?.goal ?? 0;
-  const workoutOpen = summary.workout.next != null && !(fresh && summary.workout.doneToday);
+  const needs = workoutNeeds(summary, day);
+  const needsBehind = needs.filter((need) => need.behind);
+  const workoutNeed = needs.length > 0 ? pick(needsBehind.length > 0 ? needsBehind : needs, rand) : null;
 
   const facts: Facts = {
     task: open.length > 0 ? pick(important.length > 0 && rand() < 0.6 ? important : open, rand).title : '',
@@ -311,6 +383,10 @@ export function planNudge({ settings, summary, sent, now, timeZone, rand = Math.
     calorieGoal: Math.round(calorieGoal).toLocaleString('en-US'),
     caloriesLeft: Math.max(0, Math.round(calorieGoal - eaten)).toLocaleString('en-US'),
     workout: summary.workout.next ?? '',
+    workoutNeed,
+    workoutsLeft: workoutNeed ? workoutNeed.goal - workoutNeed.done : 0,
+    bothBehind: needsBehind.length === 2,
+    weekDaysLeft: 7 - weekdayIndex(day),
     yearGoal: summary.yearGoals.titles.length > 0 ? pick(summary.yearGoals.titles, rand) : '',
     yearPercent: summary.yearGoals.percent,
     daysAway,
@@ -326,6 +402,10 @@ export function planNudge({ settings, summary, sent, now, timeZone, rand = Math.
   const pace = Math.min(1, Math.max(0, (dayFraction - 0.05) / 0.85));
   const calorieLag = calorieGoal > 0 ? pace - eaten / calorieGoal : 0;
 
+  // Being on pace earns one mention a day; only falling behind is worth more.
+  const workoutsMentioned = sentToday.filter((r) => r.category === 'workout').length;
+  const workoutLimit = !workoutNeed ? 0 : workoutNeed.behind ? DAILY_LIMIT.workout : workoutNeed.goal > 0 ? 1 : 2;
+
   /** 0 rules a kind out right now; otherwise how much it matters. */
   const urgency: Record<Category, number> = {
     morning: dayFraction < 0.2 && open.length > 0 ? 0.95 : 0,
@@ -333,7 +413,10 @@ export function planNudge({ settings, summary, sent, now, timeZone, rand = Math.
     todos: open.length > 0 ? Math.min(0.95, 0.45 + open.length * 0.04 + overdue * 0.08 + dayFraction * 0.15) : 0,
     calories: calorieLag > 0.12 && opened('calories', 0.15, 0.3) ? Math.min(1, 0.4 + calorieLag * 1.2) : 0,
     dailyGoals: goalsLeft.length > 0 && opened('goals', 0.2, 0.4) ? 0.4 + dayFraction * 0.35 : 0,
-    workout: workoutOpen && opened('workout', 0.35, 0.6) ? 0.45 + dayFraction * 0.4 : 0,
+    workout:
+      workoutsMentioned < workoutLimit && opened('workout', 0.35, 0.6)
+        ? (workoutNeed?.behind ? 0.65 : 0.45) + dayFraction * 0.4
+        : 0,
     praise: fresh && done > 0 && due.length === 0 ? 0.75 : 0,
     wrapUp: opened('wrap', 0.86, 0.95) && (open.length > 0 || goals.length > 0) ? 0.9 : 0,
     yearGoals:

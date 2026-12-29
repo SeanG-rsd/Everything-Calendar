@@ -2,8 +2,21 @@ import type { Entry } from '@/api/types';
 import type { EntriesController } from '@/hooks/useEntries';
 import { useModulesContext } from '@/modules/ModulesContext';
 import { BOTTOM_NAV_CLEARANCE } from '@/theme/layout';
+import { colors } from '@/theme/colors';
 import { getModuleAccentKey } from '@/theme/moduleAccent';
 import { moduleClassNames } from '@/theme/moduleClassNames';
+import {
+  CARDIO_ACTIVITIES,
+  cardioSessionPayload,
+  describeCardio,
+  findWeeklyGoalsEntry,
+  weeklyGoals,
+  weekProgress,
+  workoutType,
+  type CardioActivity,
+  type WeeklyGoals,
+  type WorkoutType,
+} from '@/lib/weeklyWorkouts';
 import {
   dayName,
   findDayEntry,
@@ -25,17 +38,22 @@ import {
   type ExerciseDraft,
   type SessionExercise,
 } from '@/lib/workouts';
+import Ionicons from '@expo/vector-icons/Ionicons';
 import { useEffect, useState } from 'react';
-import { Pressable, ScrollView, Text, View } from 'react-native';
+import { Pressable, Text, View } from 'react-native';
 import { Button } from '../ui/Button';
 import { ConfirmDialog, ConfirmDialogBody } from '../ui/ConfirmDialog';
 import { ErrorBanner } from '../ui/ErrorBanner';
 import { DialogCard, FullScreenModal, Modal } from '../ui/Modal';
+import { NextFieldGroup, NextFieldScrollView } from '../ui/NextField';
 import { Spinner } from '../ui/Spinner';
+import { CardioLogForm } from './CardioLogForm';
 import { CustomWorkoutForm } from './CustomWorkoutForm';
 import { ExerciseInputs } from './ExerciseInputs';
 import { ExerciseTemplateEditor } from './ExerciseTemplateEditor';
 import { ExerciseView } from './ExerciseView';
+import { WeeklyGoalsForm } from './WeeklyGoalsForm';
+import { WeeklyWorkoutCard } from './WeeklyWorkoutCard';
 import { WorkoutPicker } from './WorkoutPicker';
 
 const MODULE_NAME = 'Daily Workout';
@@ -56,6 +74,9 @@ export function WorkoutModuleView({ entries: entriesController }: WorkoutModuleV
 
   const { entries, loading, error, create, update, remove } = entriesController;
 
+  const [type, setType] = useState<WorkoutType>('gym');
+  const [cardioTarget, setCardioTarget] = useState<CardioActivity | null>(null);
+  const [goalsFormOpen, setGoalsFormOpen] = useState(false);
   const [templateEditorOpen, setTemplateEditorOpen] = useState(false);
   const [pageError, setPageError] = useState<string | null>(null);
   const [deleteSessionTarget, setDeleteSessionTarget] = useState<Entry | null>(null);
@@ -101,7 +122,7 @@ export function WorkoutModuleView({ entries: entriesController }: WorkoutModuleV
   const activeDays = dayEntries.filter((entry) => !isDayPaused(entry)).map(dayName);
   const nextDay = computeNextDay(entries, days, activeDays);
   const doneSessions = sessions
-    .filter((s) => s.status === 'done')
+    .filter((s) => s.status === 'done' && workoutType(s) === type)
     .sort((a, b) => new Date(b.updated_at).getTime() - new Date(a.updated_at).getTime());
 
   async function handleCreateTemplate(day: string, draft: ExerciseDraft) {
@@ -212,6 +233,19 @@ export function WorkoutModuleView({ entries: entriesController }: WorkoutModuleV
     setCustomWorkoutOpen(false);
   }
 
+  async function handleLogCardio(activity: CardioActivity, exercise: SessionExercise) {
+    await create({ status: 'done', payload: cardioSessionPayload(activity.name, exercise) });
+    setCardioTarget(null);
+  }
+
+  async function handleSaveGoals(goals: WeeklyGoals) {
+    const payload = { kind: 'weeklyGoals', ...goals };
+    const goalsEntry = findWeeklyGoalsEntry(entries);
+    if (goalsEntry) await update(goalsEntry.id, { payload });
+    else await create({ payload });
+    setGoalsFormOpen(false);
+  }
+
   function updateDraft(index: number, patch: Partial<ExerciseDraft>) {
     setDraftExercises((prev) => prev.map((draft, i) => (i === index ? { ...draft, ...patch } : draft)));
   }
@@ -267,28 +301,61 @@ export function WorkoutModuleView({ entries: entriesController }: WorkoutModuleV
         }
       : null;
 
+  const dialogOpen = templateEditorOpen || customWorkoutOpen || goalsFormOpen || cardioTarget != null;
+
   return (
     <View className="flex-1 bg-background p-4">
-      <View className="mb-4 flex-row items-center justify-between gap-2">
+      {/* A fixed height, so the page doesn't shift as cardio takes the gym's buttons away. */}
+      <View className="mb-4 h-10 flex-row items-center justify-between gap-2">
         <Text className={`shrink text-xl font-semibold ${accentClasses.text}`} numberOfLines={1}>
           Workout
         </Text>
-        <View className="flex-row gap-2">
-          <Button variant="secondary" onPress={() => setCustomWorkoutOpen(true)}>
-            Log workout
-          </Button>
-          <Button variant="secondary" onPress={() => setTemplateEditorOpen(true)}>
-            Edit exercises
-          </Button>
-        </View>
+        {type === 'gym' && (
+          <View className="flex-row gap-2">
+            <Button variant="secondary" onPress={() => setCustomWorkoutOpen(true)}>
+              Log workout
+            </Button>
+            <Button variant="secondary" onPress={() => setTemplateEditorOpen(true)}>
+              Edit exercises
+            </Button>
+          </View>
+        )}
       </View>
       <ErrorBanner message={error} />
       <ErrorBanner message={pageError} />
       {loading ? (
         <Spinner />
       ) : (
-        <ScrollView contentContainerClassName={`gap-4 ${BOTTOM_NAV_CLEARANCE}`}>
-          {activeSession ? (
+        <NextFieldScrollView
+          contentContainerClassName={`gap-4 ${BOTTOM_NAV_CLEARANCE}`}
+          // Only for the sets on this page: a dialog's keyboard would shift it about in the background.
+          automaticallyAdjustKeyboardInsets={activeSession != null && !dialogOpen}>
+          <WeeklyWorkoutCard
+            progress={weekProgress(entries)}
+            selected={type}
+            onSelect={setType}
+            onEditGoals={() => setGoalsFormOpen(true)}
+            accent={accentKey}
+          />
+
+          {type === 'cardio' ? (
+            <View className="items-center gap-3 rounded-md border border-border bg-surface p-4">
+              <Text className="text-sm text-ink-muted">What did you do?</Text>
+              <View className="flex-row gap-2">
+                {CARDIO_ACTIVITIES.map((activity) => (
+                  <Pressable
+                    key={activity.name}
+                    onPress={() => setCardioTarget(activity)}
+                    accessibilityRole="button"
+                    accessibilityLabel={`Log ${activity.name}`}
+                    className="flex-1 items-center gap-1.5 rounded-md border border-border bg-surface-raised py-3 active:opacity-80">
+                    <Ionicons name={activity.icon} size={24} color={colors.ink} />
+                    <Text className="text-sm text-ink">{activity.name}</Text>
+                  </Pressable>
+                ))}
+              </View>
+            </View>
+          ) : activeSession ? (
             <View className="gap-3 rounded-md border border-border bg-surface p-3">
               <Text className="text-base font-semibold text-ink">
                 {sessionLabel(activeSession)} — in progress
@@ -298,25 +365,28 @@ export function WorkoutModuleView({ entries: entriesController }: WorkoutModuleV
                   No exercises defined for this day yet — add some via "Edit exercises".
                 </Text>
               ) : (
-                draftExercises.map((draft, index) => {
-                  const source = activeExercises[index];
-                  const target = source ? describeTarget(source) : null;
-                  return (
-                    <View key={index} className="gap-2 border-t border-border-subtle pt-3">
-                      <Text className="text-sm font-semibold text-ink">
-                        {draft.title}
-                        {target != null && (
-                          <Text className="text-xs text-ink-muted">{` (target: ${target})`}</Text>
-                        )}
-                      </Text>
-                      <ExerciseInputs
-                        draft={draft}
-                        onChange={(patch) => updateDraft(index, patch)}
-                        target={source}
-                      />
-                    </View>
-                  );
-                })
+                <NextFieldGroup>
+                  {draftExercises.map((draft, index) => {
+                    const source = activeExercises[index];
+                    const target = source ? describeTarget(source) : null;
+                    return (
+                      <View key={index} className="gap-2 border-t border-border-subtle pt-3">
+                        <Text className="text-sm font-semibold text-ink">
+                          {draft.title}
+                          {target != null && (
+                            <Text className="text-xs text-ink-muted">{` (target: ${target})`}</Text>
+                          )}
+                        </Text>
+                        <ExerciseInputs
+                          draft={draft}
+                          onChange={(patch) => updateDraft(index, patch)}
+                          target={source}
+                          position={index}
+                        />
+                      </View>
+                    );
+                  })}
+                </NextFieldGroup>
               )}
               <View className="flex-row justify-end gap-2 pt-2">
                 <Button variant="danger" onPress={() => setDeleteSessionTarget(activeSession)}>
@@ -355,23 +425,33 @@ export function WorkoutModuleView({ entries: entriesController }: WorkoutModuleV
 
           {doneSessions.length > 0 && (
             <View className="gap-2">
-              <Text className="text-sm font-semibold text-ink-muted">Recent workouts</Text>
-              {doneSessions.map((session) => (
-                <Pressable
-                  key={session.id}
-                  className="flex-row items-center justify-between rounded-md border border-border bg-surface p-3 active:bg-surface-raised"
-                  onPress={() => setViewSessionTarget(session)}>
-                  <Text className="text-sm text-ink">
-                    {sessionLabel(session)} — {new Date(session.updated_at).toLocaleDateString()}
-                  </Text>
-                  <Pressable onPress={() => setDeleteSessionTarget(session)} hitSlop={8}>
-                    <Text className="text-xs text-danger">Delete</Text>
+              <Text className="text-sm font-semibold text-ink-muted">
+                {type === 'cardio' ? 'Recent cardio' : 'Recent workouts'}
+              </Text>
+              {doneSessions.map((session) => {
+                const cardio = type === 'cardio' ? describeCardio(session) : null;
+                return (
+                  <Pressable
+                    key={session.id}
+                    className="flex-row items-center justify-between rounded-md border border-border bg-surface p-3 active:bg-surface-raised"
+                    // A cardio row already says everything there is to open.
+                    disabled={type === 'cardio'}
+                    onPress={() => setViewSessionTarget(session)}>
+                    <View className="shrink gap-0.5">
+                      <Text className="text-sm text-ink">
+                        {sessionLabel(session)} — {new Date(session.updated_at).toLocaleDateString()}
+                      </Text>
+                      {cardio != null && <Text className="text-xs text-ink-muted">{cardio}</Text>}
+                    </View>
+                    <Pressable onPress={() => setDeleteSessionTarget(session)} hitSlop={8}>
+                      <Text className="text-xs text-danger">Delete</Text>
+                    </Pressable>
                   </Pressable>
-                </Pressable>
-              ))}
+                );
+              })}
             </View>
           )}
-        </ScrollView>
+        </NextFieldScrollView>
       )}
       {templateEditorOpen && (
         <FullScreenModal
@@ -391,7 +471,7 @@ export function WorkoutModuleView({ entries: entriesController }: WorkoutModuleV
               </DialogCard>
             ) : null
           }>
-          <ScrollView
+          <NextFieldScrollView
             className="flex-1"
             contentContainerClassName="p-4 pb-12"
             keyboardShouldPersistTaps="handled">
@@ -407,8 +487,28 @@ export function WorkoutModuleView({ entries: entriesController }: WorkoutModuleV
               onDeleteDay={(name) => setDeleteDayTarget(name)}
               accent={accentKey}
             />
-          </ScrollView>
+          </NextFieldScrollView>
         </FullScreenModal>
+      )}
+      {cardioTarget && (
+        <Modal title={cardioTarget.name} onClose={() => setCardioTarget(null)}>
+          <CardioLogForm
+            activity={cardioTarget}
+            onSubmit={(exercise) => handleLogCardio(cardioTarget, exercise)}
+            onCancel={() => setCardioTarget(null)}
+            accent={accentKey}
+          />
+        </Modal>
+      )}
+      {goalsFormOpen && (
+        <Modal title="Weekly goals" onClose={() => setGoalsFormOpen(false)}>
+          <WeeklyGoalsForm
+            initial={weeklyGoals(entries)}
+            onSubmit={handleSaveGoals}
+            onCancel={() => setGoalsFormOpen(false)}
+            accent={accentKey}
+          />
+        </Modal>
       )}
       {customWorkoutOpen && (
         <Modal title="Log a workout" onClose={() => setCustomWorkoutOpen(false)}>

@@ -56,6 +56,16 @@ export function isProjectArchived(entry: Entry): boolean {
   return entry.payload.archived === true;
 }
 
+/** Roughly how long a project's to-do will take. */
+export type Effort = 'easy' | 'medium' | 'hard';
+
+/** Null for one that hasn't been labelled, and for the board's own tasks, which don't have it. */
+export function taskEffort(entry: Entry): Effort | null {
+  const value = entry.payload.effort;
+  if (!isProjectTaskEntry(entry)) return null;
+  return value === 'easy' || value === 'medium' || value === 'hard' ? value : null;
+}
+
 export function tasksForProject(entries: Entry[], projectId: number): Entry[] {
   return entries.filter((entry) => isProjectTaskEntry(entry) && entry.payload.projectId === projectId);
 }

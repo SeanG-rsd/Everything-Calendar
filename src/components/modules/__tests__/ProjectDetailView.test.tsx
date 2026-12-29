@@ -78,3 +78,33 @@ it('rolls a repeating to-do on instead of finishing it', async () => {
   await waitFor(async () => expect((await mockStore.getEntry(task.id))!.payload.lastCompleted).toBe(todayIso()));
   expect((await mockStore.getEntry(task.id))!.status).toBe('active');
 });
+
+it('labels a to-do with its effort when adding it, and changes it later', async () => {
+  await open();
+  await fireEvent.press(screen.getByText('Add task'));
+  await fireEvent.changeText(screen.getByPlaceholderText(/Call mom/), 'Dig footings');
+  await fireEvent.press(screen.getByText('Effort'));
+  await fireEvent.press(screen.getByText('Easy'));
+  await fireEvent.press(screen.getByText('Medium'));
+  await fireEvent(screen.getByPlaceholderText(/Call mom/), 'submitEditing');
+  await waitFor(async () =>
+    expect((await tasks())[0]?.payload).toEqual({ kind: 'task', projectId, title: 'Dig footings', effort: 'hard' }),
+  );
+  // Back to unset for the next one, with the new row labelled behind the sheet.
+  expect(await screen.findByText('Effort')).toBeTruthy();
+  expect(await screen.findByText('Hard')).toBeTruthy();
+});
+
+it('changes and clears the effort from the task page', async () => {
+  const task = await addTask({ title: 'Dig footings', effort: 'hard' });
+  await open();
+  for (const [label, effort] of [['Easy', 'easy'], ['None', null]] as const) {
+    await fireEvent.press(screen.getByText('Dig footings'));
+    await screen.findByPlaceholderText('Add subtask');
+    await fireEvent.press(screen.getAllByText(label).at(-1)!);
+    await fireEvent.press(screen.getAllByText('Done').at(-1)!);
+    await waitFor(async () => expect((await mockStore.getEntry(task.id))!.payload.effort).toBe(effort));
+    await waitFor(() => expect(screen.queryByPlaceholderText('Add subtask')).toBeNull());
+  }
+  for (const label of ['Easy', 'Medium', 'Hard']) expect(screen.queryByText(label)).toBeNull();
+});

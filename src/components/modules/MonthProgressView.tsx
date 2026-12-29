@@ -9,9 +9,9 @@ import {
   monthLabel,
   monthWeeks,
   startOfMonth,
-  WEEKDAY_LETTERS,
   type MonthDay,
 } from '@/lib/monthHistory';
+import { WEEKDAY_LABELS } from '@/lib/quickDates';
 import { overallProgress } from '@/lib/totals';
 import { useModulesContext } from '@/modules/ModulesContext';
 import { colors } from '@/theme/colors';
@@ -137,7 +137,7 @@ export function MonthProgressView() {
         <ScrollView className="flex-1" contentContainerClassName="gap-4 p-4 pb-12">
           <View className="gap-2 rounded-md border border-border bg-surface p-3">
             <View className="flex-row">
-              {WEEKDAY_LETTERS.map((letter, index) => (
+              {WEEKDAY_LABELS.map((letter, index) => (
                 <Text
                   key={index}
                   className="flex-1 text-center text-xs font-medium text-ink-muted">

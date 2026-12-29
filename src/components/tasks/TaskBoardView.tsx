@@ -141,7 +141,7 @@ export function TaskBoardView() {
   ];
   // Tasks can go into any project, but one without any doesn't take up a column.
   const visibleColumns = columns.filter((column) => !column.project || column.tasks.length > 0);
-  const columnOptions: ColumnOption[] = columns.map(({ id, name }) => ({ id, name }));
+  const columnOptions: ColumnOption[] = columns.map(({ id, name, project }) => ({ id, name, isProject: project != null }));
   const dueNow = tasks.filter((task) => {
     const dueDate = taskDueDate(task);
     if (task.status === 'done' || !dueDate) return false;

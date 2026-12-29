@@ -1,4 +1,6 @@
-import { isQuiet, localClock, nextGapMinutes, planNudge, type DaySummary, type NudgeSettings, type SentRecord } from '../plan';
+import {
+  isQuiet, localClock, nextGapMinutes, planNudge, workoutNeeds, type DaySummary, type NudgeSettings, type SentRecord,
+} from '../plan';
 
 const TZ = 'America/Los_Angeles';
 const settings: NudgeSettings = { enabled: true, quietStart: '22:00', quietEnd: '07:30', maxPerDay: 8, off: [] };
@@ -130,5 +132,74 @@ describe('planNudge', () => {
       const nudge = planNudge({ settings, summary: summary('2027-03-02'), sent, now, timeZone: TZ, rand: seeded(seed * 7919) });
       expect(nudge?.category).not.toBe('yearGoals');
     }
+  });
+});
+
+describe('weekly workout goals', () => {
+  // 2027-02-08 is a Monday, so the 14th is that week's Sunday.
+  const week = (gymDone: number, cardioDone: number, today: { gym?: boolean; cardio?: boolean } = {}, next: string | null = 'Push') => ({
+    workout: {
+      next,
+      doneToday: !!(today.gym || today.cardio),
+      gym: { done: gymDone, goal: 6, doneToday: !!today.gym },
+      cardio: { done: cardioDone, goal: 3, doneToday: !!today.cardio },
+    },
+  });
+  const needs = (day: string, patch: Partial<DaySummary>, summaryDay = day) =>
+    workoutNeeds(summary(summaryDay, patch), day).map((need) => `${need.type}${need.behind ? '!' : ''}`);
+
+  it('asks for what an even pace through the week calls for', () => {
+    expect(needs('2027-02-08', week(0, 0))).toEqual(['gym', 'cardio']); // Monday
+    expect(needs('2027-02-09', week(1, 1))).toEqual(['gym']); // cardio is ahead
+    expect(needs('2027-02-11', week(3, 0))).toEqual(['gym', 'cardio!']);
+    expect(needs('2027-02-12', week(2, 2))).toEqual(['gym!', 'cardio']);
+    expect(needs('2027-02-14', week(5, 2))).toEqual(['gym!', 'cardio!']); // the last chance for both
+    expect(needs('2027-02-14', week(6, 3))).toEqual([]);
+  });
+
+  it('still asks for one kind when only the other is done today', () => {
+    expect(needs('2027-02-11', week(4, 0, { gym: true }))).toEqual(['cardio!']);
+    expect(needs('2027-02-11', week(1, 2, { cardio: true }))).toEqual(['gym!']);
+  });
+
+  it("starts the week over, rather than carrying last week's workouts in", () => {
+    expect(needs('2027-02-10', week(6, 3), '2027-02-07')).toEqual(['gym!', 'cardio']);
+    expect(needs('2027-02-10', week(6, 3), '2027-02-08')).toEqual([]);
+  });
+
+  it('leaves out a goal of zero, and the gym when the whole rotation is paused', () => {
+    expect(needs('2027-02-11', week(0, 0, {}, null))).toEqual(['cardio!']);
+    const noCardio = week(0, 0);
+    noCardio.workout.cardio.goal = 0;
+    expect(needs('2027-02-11', noCardio)).toEqual(['gym!']);
+  });
+
+  /** Workout nudges per day, over a run of days spent at a fixed distance from the pace. */
+  function workoutsPerDay(days: number, patch: (day: string) => Partial<DaySummary>) {
+    const sent = simulate(days, patch);
+    const counts = new Map<string, number>(sent.map((s) => [s.day, 0]));
+    const nudges = sent.filter((s) => s.category === 'workout');
+    for (const s of nudges) counts.set(s.day, counts.get(s.day)! + 1);
+    return { counts: [...counts.values()], nudges };
+  }
+  const weekday = (day: string) => (new Date(`${day}T00:00Z`).getUTCDay() + 6) % 7;
+
+  it('mentions it at most once a day on pace, and up to three times when behind', () => {
+    const paced = workoutsPerDay(14, (day) => week(Math.min(5, weekday(day)), Math.min(3, Math.ceil(((weekday(day) + 1) * 3) / 7))));
+    // Sunday with one gym workout left is the last chance, so it's allowed to push.
+    const beforeSunday = paced.nudges.filter((s) => weekday(s.day) < 6);
+    expect(beforeSunday.length).toBeGreaterThan(5);
+    expect(beforeSunday.length).toBe(new Set(beforeSunday.map((s) => s.day)).size);
+
+    const late = workoutsPerDay(14, () => week(0, 0));
+    expect(Math.max(...late.counts)).toBeLessThanOrEqual(3);
+    expect(Math.max(...late.counts)).toBeGreaterThan(1);
+    expect(late.nudges.length).toBeGreaterThan(paced.nudges.length);
+    expect(new Set(late.nudges.map((s) => s.template)).size).toBeGreaterThan(5);
+    for (const s of [...paced.nudges, ...late.nudges]) expect(s.body).not.toMatch(/undefined|NaN|null|-\d/);
+  });
+
+  it('says nothing once both goals are met', () => {
+    expect(workoutsPerDay(7, () => week(6, 3)).nudges).toEqual([]);
   });
 });

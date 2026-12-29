@@ -169,3 +169,30 @@ describe('project to-dos', () => {
     expect((await all())[0].payload).toEqual({ title: 'Buy timber', priority: 'high' });
   });
 });
+
+it('labels effort on project to-dos only', async () => {
+  const project = await addToProjects({ kind: 'project', title: 'Shed' });
+  await addToProjects({ kind: 'task', projectId: project.id, title: 'Dig footings', effort: 'hard' });
+  await add({ title: 'Buy milk' });
+  await open();
+  expect(await screen.findByText('Hard')).toBeTruthy();
+
+  await fireEvent.press(screen.getByText('Buy milk'));
+  await screen.findByPlaceholderText('Add subtask');
+  expect(screen.queryByText('Effort')).toBeNull();
+  await fireEvent.press(screen.getAllByText('Done').at(-1)!);
+  await waitFor(() => expect(screen.queryByPlaceholderText('Add subtask')).toBeNull());
+
+  await fireEvent.press(screen.getAllByLabelText('Add task').at(-1)!);
+  const input = () => screen.getByPlaceholderText(/Call mom/);
+  await fireEvent.changeText(input(), 'Buy timber');
+  expect(screen.queryByText('Effort')).toBeNull();
+  await fireEvent.changeText(input(), 'Buy timber #Shed');
+  await fireEvent.press(screen.getByText('Effort'));
+  await fireEvent(input(), 'submitEditing');
+  await waitFor(async () =>
+    expect((await allInProjects()).at(-1)!.payload).toEqual({
+      kind: 'task', projectId: project.id, title: 'Buy timber', effort: 'easy',
+    }),
+  );
+});

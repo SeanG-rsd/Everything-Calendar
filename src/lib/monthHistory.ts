@@ -2,6 +2,7 @@ import type { Entry } from '@/api/types';
 import { localDateKey } from './dates';
 import { historyProgressByDate } from './goalHistory';
 import type { TodayMet } from './healthHistory';
+import { weekdayIndex } from './quickDates';
 
 /**
  * One cell of the month grid. The Health tab's weekly bar and the Daily Goals
@@ -40,9 +41,6 @@ export interface TodayProgress extends TodayMet {
 
 const MET = 1;
 
-/** Sunday-first, matching the weekly bars' S M T W T F S. */
-export const WEEKDAY_LETTERS = ['S', 'M', 'T', 'W', 'T', 'F', 'S'];
-
 export function startOfMonth(date: Date): Date {
   return new Date(date.getFullYear(), date.getMonth(), 1);
 }
@@ -60,7 +58,7 @@ export function monthLabel(date: Date): string {
 }
 
 /**
- * Every cell of `month`'s calendar grid, Sunday-first and padded with the
+ * Every cell of `month`'s calendar grid, Monday-first and padded with the
  * neighbouring months' days so each week is a full row of 7.
  *
  * Today never reads from history — dailyReset.ts only snapshots a day once
@@ -79,9 +77,9 @@ export function monthCells(
   const todayKey = localDateKey(now);
 
   const first = startOfMonth(month);
-  const gridStart = new Date(first.getFullYear(), first.getMonth(), 1 - first.getDay());
+  const gridStart = new Date(first.getFullYear(), first.getMonth(), 1 - weekdayIndex(first));
   const last = new Date(first.getFullYear(), first.getMonth() + 1, 0);
-  const cellCount = Math.ceil((first.getDay() + last.getDate()) / 7) * 7;
+  const cellCount = Math.ceil((weekdayIndex(first) + last.getDate()) / 7) * 7;
 
   const cells: MonthDay[] = [];
   for (let offset = 0; offset < cellCount; offset++) {
