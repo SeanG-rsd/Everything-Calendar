@@ -1,5 +1,6 @@
 import { listEntries } from '@/api/entries';
 import { listModules } from '@/api/modules';
+import { liveProjectTasks } from '@/lib/projects';
 import { supabase } from '@/lib/supabase';
 import Constants from 'expo-constants';
 import * as Notifications from 'expo-notifications';
@@ -41,10 +42,20 @@ async function loadEntries(): Promise<SummaryEntries> {
     const module = modules.find((candidate) => candidate.name === name);
     return module ? listEntries({ module_id: module.id, limit: ALL_ENTRIES_LIMIT }) : [];
   };
-  const [todos, dailyGoals, diet, weight, workout, yearGoals, savings] = await Promise.all(
-    ['To-Dos', 'Daily Goals', 'Daily Diet', 'Weight', 'Daily Workout', 'Year Goals', 'Savings Goals'].map(load),
+  const [todos, projects, dailyGoals, diet, weight, workout, yearGoals, savings] = await Promise.all(
+    [
+      'To-Dos',
+      'Projects',
+      'Daily Goals',
+      'Daily Diet',
+      'Weight',
+      'Daily Workout',
+      'Year Goals',
+      'Savings Goals',
+    ].map(load),
   );
-  return { todos, dailyGoals, diet, weight, workout, yearGoals, savings };
+  // The same tasks the board shows, so a project's to-dos get their reminders too.
+  return { todos: [...todos, ...liveProjectTasks(projects)], dailyGoals, diet, weight, workout, yearGoals, savings };
 }
 
 async function isAllowed(): Promise<boolean> {

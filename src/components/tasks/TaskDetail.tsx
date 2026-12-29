@@ -1,5 +1,6 @@
 import type { Entry } from '@/api/types';
 import { todayIso } from '@/lib/date';
+import { taskColumnId } from '@/lib/projects';
 import {
   formatDueTime,
   REPEATS,
@@ -33,7 +34,7 @@ interface TaskDetailProps {
   entry: Entry;
   columns: ColumnOption[];
   /** Resolves once saved; the parent closes the page. */
-  onSave: (payload: Record<string, unknown>) => Promise<void>;
+  onSave: (payload: Record<string, unknown>, columnId: number | null) => Promise<void>;
   onDelete: () => Promise<void>;
 }
 
@@ -74,7 +75,7 @@ export function TaskDetail({ entry, columns, onSave, onDelete }: TaskDetailProps
   const [title, setTitle] = useState(taskTitle(entry));
   const [description, setDescription] = useState(taskDescription(entry));
   const [columnId, setColumnId] = useState<number | null>(
-    columns.find((column) => column.id === entry.payload.sectionId)?.id ?? null,
+    columns.find((column) => column.id === taskColumnId(entry))?.id ?? null,
   );
   const [dueDate, setDueDate] = useState(taskDueDate(entry));
   const [dueTime, setDueTime] = useState(taskDueTime(entry));
@@ -136,19 +137,21 @@ export function TaskDetail({ entry, columns, onSave, onDelete }: TaskDetailProps
 
   function save() {
     return run(() =>
-      onSave({
-        ...entry.payload,
-        title: title.trim() || taskTitle(entry),
-        description: description.trim(),
-        sectionId: columnId,
-        dueDate,
-        dueTime,
-        remindMinutes,
-        priority,
-        repeat,
-        // Whatever's still in the "add" field counts: Done shouldn't throw it away.
-        subtasks: withNewSubtask(),
-      }),
+      onSave(
+        {
+          ...entry.payload,
+          title: title.trim() || taskTitle(entry),
+          description: description.trim(),
+          dueDate,
+          dueTime,
+          remindMinutes,
+          priority,
+          repeat,
+          // Whatever's still in the "add" field counts: Done shouldn't throw it away.
+          subtasks: withNewSubtask(),
+        },
+        columnId,
+      ),
     );
   }
 
@@ -237,18 +240,20 @@ export function TaskDetail({ entry, columns, onSave, onDelete }: TaskDetailProps
           </View>
         </Field>
 
-        <Field label="Column">
-          <View className="flex-row flex-wrap gap-2">
-            {columns.map((column) => (
-              <Chip
-                key={column.id ?? 'general'}
-                label={column.name}
-                selected={column.id === columnId}
-                onPress={() => setColumnId(column.id)}
-              />
-            ))}
-          </View>
-        </Field>
+        {columns.length > 1 && (
+          <Field label="Column">
+            <View className="flex-row flex-wrap gap-2">
+              {columns.map((column) => (
+                <Chip
+                  key={column.id ?? 'general'}
+                  label={column.name}
+                  selected={column.id === columnId}
+                  onPress={() => setColumnId(column.id)}
+                />
+              ))}
+            </View>
+          </Field>
+        )}
 
         <Field label="Due">
           <View className="flex-row flex-wrap gap-2">

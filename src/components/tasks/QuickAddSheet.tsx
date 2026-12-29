@@ -21,7 +21,7 @@ interface QuickAddSheetProps {
   columns: ColumnOption[];
   initialColumnId: number | null;
   initialDueDate: string | null;
-  onAdd: (payload: Record<string, unknown>) => Promise<void>;
+  onAdd: (payload: Record<string, unknown>, columnId: number | null) => Promise<void>;
   onClose: () => void;
 }
 
@@ -57,14 +57,16 @@ export function QuickAddSheet({ columns, initialColumnId, initialDueDate, onAdd,
     setSaving(true);
     setError(null);
     try {
-      await onAdd({
-        title: parsed.title,
-        ...(priority ? { priority } : {}),
-        ...(dueDate ? { dueDate } : {}),
-        ...(dueTime ? { dueTime } : {}),
-        ...(repeat ? { repeat } : {}),
-        ...(targetColumnId != null ? { sectionId: targetColumnId } : {}),
-      });
+      await onAdd(
+        {
+          title: parsed.title,
+          ...(priority ? { priority } : {}),
+          ...(dueDate ? { dueDate } : {}),
+          ...(dueTime ? { dueTime } : {}),
+          ...(repeat ? { repeat } : {}),
+        },
+        targetColumnId,
+      );
       // Stays open for the next one, in the same column.
       setText('');
       setPickedDate(undefined);
@@ -120,14 +122,15 @@ export function QuickAddSheet({ columns, initialColumnId, initialDueDate, onAdd,
             keyboardShouldPersistTaps="handled"
             className="flex-1"
             contentContainerClassName="gap-2">
-            {columns.map((column) => (
-              <Chip
-                key={column.id ?? 'general'}
-                label={column.name}
-                selected={column.id === targetColumnId}
-                onPress={() => setColumnId(column.id)}
-              />
-            ))}
+            {columns.length > 1 &&
+              columns.map((column) => (
+                <Chip
+                  key={column.id ?? 'general'}
+                  label={column.name}
+                  selected={column.id === targetColumnId}
+                  onPress={() => setColumnId(column.id)}
+                />
+              ))}
           </ScrollView>
           <Pressable
             onPress={handleAdd}

@@ -56,10 +56,33 @@ export function isProjectArchived(entry: Entry): boolean {
   return entry.payload.archived === true;
 }
 
-export function taskDescription(entry: Entry): string {
-  return typeof entry.payload.description === 'string' ? entry.payload.description : '';
-}
-
 export function tasksForProject(entries: Entry[], projectId: number): Entry[] {
   return entries.filter((entry) => isProjectTaskEntry(entry) && entry.payload.projectId === projectId);
+}
+
+/** The projects the to-do board shows: every one that hasn't been archived. */
+export function liveProjects(entries: Entry[]): Entry[] {
+  return entries.filter((entry) => isProjectEntry(entry) && !isProjectArchived(entry));
+}
+
+/** Their to-dos. An archived project keeps its leftovers, but only on its own page. */
+export function liveProjectTasks(entries: Entry[]): Entry[] {
+  return liveProjects(entries).flatMap((project) => tasksForProject(entries, project.id));
+}
+
+/** The entry a task's column stands for — its project or its board section — or null when it's in neither. */
+export function taskColumnId(entry: Entry): number | null {
+  const id = isProjectTaskEntry(entry) ? entry.payload.projectId : entry.payload.sectionId;
+  return typeof id === 'number' ? id : null;
+}
+
+/** Points a task's payload at a column, dropping whatever tied it to the one it came from. */
+export function payloadForColumn(
+  payload: Record<string, unknown>,
+  columnId: number | null,
+  isProject: boolean,
+): Record<string, unknown> {
+  const { kind, projectId, sectionId, ...rest } = payload;
+  if (isProject) return { ...rest, kind: 'task', projectId: columnId };
+  return columnId == null ? rest : { ...rest, sectionId: columnId };
 }

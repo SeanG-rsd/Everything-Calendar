@@ -2,6 +2,14 @@ import type { Entry } from '@/api/types';
 import { useEntries } from '@/hooks/useEntries';
 import { todayIso } from '@/lib/date';
 import {
+  liveProjects,
+  liveProjectTasks,
+  payloadForColumn,
+  projectTitle,
+  taskColumnId,
+  tasksForProject,
+} from '@/lib/projects';
+import {
   compareBoardTasks,
   dueDateProximity,
   generalName,
@@ -9,31 +17,31 @@ import {
   isTodoEntry,
   sectionName,
   sortedSections,
-  taskCounts,
   taskDueDate,
-  taskTitle,
   togglePatch,
 } from '@/lib/tasks';
 import { useModulesContext } from '@/modules/ModulesContext';
 import { colors } from '@/theme/colors';
 import Ionicons from '@expo/vector-icons/Ionicons';
-import { useState } from 'react';
+import type { Href } from 'expo-router';
+import { useFocusEffect, useRouter } from 'expo-router';
+import { useCallback, useState } from 'react';
 import { Pressable, ScrollView, Text, useWindowDimensions, View } from 'react-native';
 import { afterModalCloses, BottomSheet } from '../ui/BottomSheet';
 import { Button } from '../ui/Button';
 import { ConfirmDialog } from '../ui/ConfirmDialog';
-import { DueDatePicker } from '../ui/DueDatePicker';
 import { ErrorBanner } from '../ui/ErrorBanner';
 import { Modal } from '../ui/Modal';
 import { Spinner } from '../ui/Spinner';
 import { TextField } from '../ui/TextField';
 import { AgendaList } from './AgendaList';
-import { QuickAddSheet, type ColumnOption } from './QuickAddSheet';
+import type { ColumnOption } from './QuickAddSheet';
 import { SheetRow } from './SheetRow';
-import { TaskDetail } from './TaskDetail';
-import { TaskRow } from './TaskRow';
+import { ColumnHeader, ColumnTasks } from './TaskColumn';
+import { TaskModals, type TaskModal } from './TaskModals';
 
 const MODULE_NAME = 'To-Dos';
+const PROJECTS_MODULE_NAME = 'Projects';
 const ALL_ENTRIES_LIMIT = 10_000;
 const COLUMN_GAP = 12;
 const EDGE_PADDING = 16;
@@ -43,31 +51,39 @@ type ViewMode = 'board' | 'today' | 'upcoming';
 const VIEW_LABELS: Record<ViewMode, string> = { board: 'Board', today: 'Today', upcoming: 'Upcoming' };
 
 interface Column {
-  /** null for the first column, which holds everything in no section. */
+  /** Its section's or project's entry; null for the first column, which holds everything in neither. */
+  id: number | null;
   section: Entry | null;
+  project: Entry | null;
   name: string;
   tasks: Entry[];
 }
 
-/** One modal at a time — see afterModalCloses for why they never swap directly. */
 type OpenModal =
-  | { type: 'add'; columnId: number | null; dueDate: string | null }
-  | { type: 'detail'; task: Entry }
-  | { type: 'task-menu'; task: Entry }
+  | TaskModal
   | { type: 'column-menu'; column: Column }
-  | { type: 'reschedule'; tasks: Entry[] }
-  | { type: 'delete-task'; task: Entry }
   | { type: 'delete-column'; column: Column }
   | { type: 'name-column'; column: Column | null };
 
 export function TaskBoardView() {
+  const router = useRouter();
   const { findByName, loading: modulesLoading, error: modulesError } = useModulesContext();
   const module = findByName(MODULE_NAME);
   const { width } = useWindowDimensions();
-  const { entries, loading, error, create, update, remove } = useEntries({
-    moduleId: module?.id,
+  const todoEntries = useEntries({ moduleId: module?.id, limit: ALL_ENTRIES_LIMIT });
+  const { entries, loading, error, create, update, remove } = todoEntries;
+  const projectEntries = useEntries({
+    moduleId: findByName(PROJECTS_MODULE_NAME)?.id,
     limit: ALL_ENTRIES_LIMIT,
   });
+
+  // A project's own page edits these through its own copy, so catch up on the way back from it.
+  const { refetch: refetchProjects } = projectEntries;
+  useFocusEffect(
+    useCallback(() => {
+      refetchProjects();
+    }, [refetchProjects]),
+  );
 
   const [view, setView] = useState<ViewMode>('board');
   const [modal, setModal] = useState<OpenModal | null>(null);
@@ -90,28 +106,42 @@ export function TaskBoardView() {
     );
   }
 
+  const todosModuleId = module.id;
   const sections = sortedSections(entries);
   const sectionIds = new Set<unknown>(sections.map((section) => section.id));
-  const tasks = entries.filter(isTodoEntry);
+  const todos = entries.filter(isTodoEntry);
+  const projects = liveProjects(projectEntries.entries);
+  const projectIds = new Set<unknown>(projects.map((project) => project.id));
+  const tasks = [...todos, ...liveProjectTasks(projectEntries.entries)];
   const prefs = entries.find(isPrefsEntry) ?? null;
 
   const columns: Column[] = [
     {
+      id: null,
       section: null,
+      project: null,
       name: generalName(prefs),
       // Anything pointing at a column that's gone lands here rather than vanishing.
-      tasks: tasks.filter((task) => !sectionIds.has(task.payload.sectionId)).sort(compareBoardTasks),
+      tasks: todos.filter((task) => !sectionIds.has(task.payload.sectionId)).sort(compareBoardTasks),
     },
     ...sections.map((section) => ({
+      id: section.id,
       section,
+      project: null,
       name: sectionName(section),
-      tasks: tasks.filter((task) => task.payload.sectionId === section.id).sort(compareBoardTasks),
+      tasks: todos.filter((task) => task.payload.sectionId === section.id).sort(compareBoardTasks),
+    })),
+    ...projects.map((project) => ({
+      id: project.id,
+      section: null,
+      project,
+      name: projectTitle(project),
+      tasks: tasksForProject(projectEntries.entries, project.id).sort(compareBoardTasks),
     })),
   ];
-  const columnOptions: ColumnOption[] = columns.map((column) => ({
-    id: column.section?.id ?? null,
-    name: column.name,
-  }));
+  // Tasks can go into any project, but one without any doesn't take up a column.
+  const visibleColumns = columns.filter((column) => !column.project || column.tasks.length > 0);
+  const columnOptions: ColumnOption[] = columns.map(({ id, name }) => ({ id, name }));
   const dueNow = tasks.filter((task) => {
     const dueDate = taskDueDate(task);
     if (task.status === 'done' || !dueDate) return false;
@@ -137,21 +167,22 @@ export function TaskBoardView() {
     }
   }
 
-  const toggle = (task: Entry) => run(() => update(task.id, togglePatch(task)));
+  /** Project to-dos are kept with their project, not with the board's own. */
+  const listOf = (task: Entry) => (task.module_id === todosModuleId ? todoEntries : projectEntries);
 
-  function moveTask(task: Entry, columnId: number | null) {
-    close();
-    return run(() => update(task.id, { payload: { ...task.payload, sectionId: columnId } }));
-  }
+  const toggle = (task: Entry) => run(() => listOf(task).update(task.id, togglePatch(task)));
 
-  function reschedule(targets: Entry[], dueDate: string | null) {
-    return run(async () => {
-      for (const task of targets) {
-        await update(task.id, {
-          payload: { ...task.payload, dueDate, ...(dueDate ? {} : { dueTime: null, repeat: null }) },
-        });
-      }
-    });
+  async function saveTask(task: Entry | null, payload: Record<string, unknown>, columnId: number | null) {
+    const isProject = projectIds.has(columnId);
+    const target = isProject ? projectEntries : todoEntries;
+    const next = payloadForColumn(payload, columnId, isProject);
+    if (task && listOf(task) === target) {
+      await target.update(task.id, { payload: next });
+      return;
+    }
+    await target.create({ status: task?.status, payload: next });
+    // Crossing between the two lists: only let go of the old one once the new one is safely in.
+    if (task) await listOf(task).remove(task.id);
   }
 
   function moveColumn(column: Column, direction: -1 | 1) {
@@ -213,7 +244,7 @@ export function TaskBoardView() {
             );
           })}
         </View>
-        <ErrorBanner message={error} />
+        <ErrorBanner message={error ?? projectEntries.error} />
         <ErrorBanner message={pageError} />
       </View>
 
@@ -225,13 +256,17 @@ export function TaskBoardView() {
           snapToInterval={columnWidth + COLUMN_GAP}
           snapToAlignment="start"
           contentContainerStyle={{ paddingHorizontal: EDGE_PADDING, gap: COLUMN_GAP, paddingBottom: 112 }}>
-          {columns.map((column) => (
+          {visibleColumns.map((column) => (
             <BoardColumn
-              key={column.section?.id ?? 'general'}
+              key={column.id ?? 'general'}
               column={column}
               width={columnWidth}
-              onAdd={() => setModal({ type: 'add', columnId: column.section?.id ?? null, dueDate: null })}
-              onColumnMenu={() => setModal({ type: 'column-menu', column })}
+              onAdd={() => setModal({ type: 'add', columnId: column.id, dueDate: null })}
+              onHeaderPress={() =>
+                column.project
+                  ? router.push(`/project/${column.project.id}` as Href)
+                  : setModal({ type: 'column-menu', column })
+              }
               {...taskHandlers}
             />
           ))}
@@ -250,7 +285,7 @@ export function TaskBoardView() {
           mode={view}
           tasks={tasks}
           columnName={(task) =>
-            columns.find((column) => column.section?.id === task.payload.sectionId)?.name ?? columns[0].name
+            columns.find((column) => column.id === taskColumnId(task))?.name ?? columns[0].name
           }
           onReschedule={(targets) => setModal({ type: 'reschedule', tasks: targets })}
           {...taskHandlers}
@@ -265,65 +300,15 @@ export function TaskBoardView() {
         <Ionicons name="add" size={30} color={colors.onAccent} />
       </Pressable>
 
-      {modal?.type === 'add' && (
-        <QuickAddSheet
+      {modal && !('column' in modal) && (
+        <TaskModals
+          modal={modal}
           columns={columnOptions}
-          initialColumnId={modal.columnId}
-          initialDueDate={modal.dueDate}
-          onAdd={async (payload) => {
-            await create({ payload });
-          }}
-          onClose={close}
+          onSave={saveTask}
+          onRemove={(task) => listOf(task).remove(task.id)}
+          run={run}
+          onChange={setModal}
         />
-      )}
-      {modal?.type === 'detail' && (
-        <TaskDetail
-          entry={modal.task}
-          columns={columnOptions}
-          onSave={async (payload) => {
-            await update(modal.task.id, { payload });
-            close();
-          }}
-          onDelete={async () => {
-            await remove(modal.task.id);
-            close();
-          }}
-        />
-      )}
-      {modal?.type === 'task-menu' && (
-        <BottomSheet onClose={close}>
-          <Text className="px-2 pb-2 text-sm font-semibold text-ink-muted" numberOfLines={1}>
-            {taskTitle(modal.task)}
-          </Text>
-          <ScrollView className="shrink">
-            <Text className="px-2 pt-2 text-xs text-ink-faint">Move to section</Text>
-            {columnOptions.map((option) => {
-              const current = sectionIds.has(modal.task.payload.sectionId) ? modal.task.payload.sectionId : null;
-              return (
-                <SheetRow
-                  key={option.id ?? 'general'}
-                  icon="arrow-forward"
-                  label={option.name}
-                  checked={option.id === current}
-                  onPress={() => moveTask(modal.task, option.id)}
-                />
-              );
-            })}
-          </ScrollView>
-          <View className="mt-2 border-t border-border-subtle pt-2">
-            <SheetRow
-              icon="calendar-outline"
-              label="Reschedule"
-              onPress={() => swapTo({ type: 'reschedule', tasks: [modal.task] })}
-            />
-            <SheetRow
-              icon="trash-outline"
-              label="Delete task"
-              danger
-              onPress={() => swapTo({ type: 'delete-task', task: modal.task })}
-            />
-          </View>
-        </BottomSheet>
       )}
       {modal?.type === 'column-menu' && (
         <BottomSheet onClose={close}>
@@ -347,31 +332,12 @@ export function TaskBoardView() {
           )}
         </BottomSheet>
       )}
-      {modal?.type === 'reschedule' && (
-        <DueDatePicker
-          value={modal.tasks.length === 1 ? taskDueDate(modal.tasks[0]) : null}
-          onSelect={(dueDate) => reschedule(modal.tasks, dueDate)}
-          onClose={close}
-        />
-      )}
       {modal?.type === 'name-column' && (
         <ColumnNameDialog
           initialName={modal.column?.name ?? ''}
           title={modal.column ? 'Rename section' : 'New section'}
           onSubmit={(name) => nameColumn(modal.column, name)}
           onClose={close}
-        />
-      )}
-      {modal?.type === 'delete-task' && (
-        <ConfirmDialog
-          title="Delete task"
-          message={`Delete "${taskTitle(modal.task)}"?`}
-          confirmLabel="Delete"
-          onConfirm={() => {
-            close();
-            run(() => remove(modal.task.id));
-          }}
-          onCancel={close}
         />
       )}
       {modal?.type === 'delete-column' && (
@@ -391,45 +357,31 @@ interface BoardColumnProps {
   column: Column;
   width: number;
   onAdd: () => void;
-  onColumnMenu: () => void;
+  /** Opens the project for a project's column, and the column's menu for the rest. */
+  onHeaderPress: () => void;
   onToggle: (task: Entry) => void;
   onOpen: (task: Entry) => void;
   onMenu: (task: Entry) => void;
 }
 
-function BoardColumn({ column, width, onAdd, onColumnMenu, onToggle, onOpen, onMenu }: BoardColumnProps) {
+function BoardColumn({ column, width, onHeaderPress, ...taskProps }: BoardColumnProps) {
   return (
     <View style={{ width, maxHeight: '100%' }} className="self-start">
-      <View className="flex-row items-center gap-2 border-b border-border px-1 pb-2">
-        <Text className="shrink text-[15px] font-semibold text-ink" numberOfLines={1}>
-          {column.name}
-        </Text>
-        <Text className="flex-1 text-sm text-ink-faint">{taskCounts(column.tasks).open}</Text>
+      <ColumnHeader name={column.name} tasks={column.tasks}>
         <Pressable
-          onPress={onColumnMenu}
+          onPress={onHeaderPress}
           hitSlop={10}
           accessibilityRole="button"
-          accessibilityLabel={`${column.name} options`}>
-          <Ionicons name="ellipsis-horizontal" size={18} color={colors.inkMuted} />
-        </Pressable>
-      </View>
-      <ScrollView nestedScrollEnabled showsVerticalScrollIndicator={false} className="shrink">
-        {column.tasks.map((task) => (
-          <TaskRow
-            key={task.id}
-            entry={task}
-            onToggle={() => onToggle(task)}
-            onPress={() => onOpen(task)}
-            onLongPress={() => onMenu(task)}
+          accessibilityLabel={column.project ? `Open ${column.name}` : `${column.name} options`}>
+          <Ionicons
+            name={column.project ? 'chevron-forward' : 'ellipsis-horizontal'}
+            size={18}
+            color={colors.inkMuted}
           />
-        ))}
-        <Pressable
-          onPress={onAdd}
-          accessibilityRole="button"
-          className="flex-row items-center gap-3 px-1 py-3 active:opacity-70">
-          <Ionicons name="add" size={22} color={colors.inkMuted} />
-          <Text className="text-[15px] text-ink-muted">Add task</Text>
         </Pressable>
+      </ColumnHeader>
+      <ScrollView nestedScrollEnabled showsVerticalScrollIndicator={false} className="shrink">
+        <ColumnTasks tasks={column.tasks} {...taskProps} />
       </ScrollView>
     </View>
   );

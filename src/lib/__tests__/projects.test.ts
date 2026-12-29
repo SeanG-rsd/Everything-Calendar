@@ -3,13 +3,15 @@ import {
   isProjectArchived,
   isProjectEntry,
   isProjectTaskEntry,
+  liveProjectTasks,
+  payloadForColumn,
   projectDescription,
   projectEndDate,
   projectNotes,
   projectStartDate,
   projectStatus,
   projectTitle,
-  taskDescription,
+  taskColumnId,
   tasksForProject,
 } from '../projects';
 
@@ -46,14 +48,6 @@ describe('projectTitle / projectDescription / projectNotes', () => {
     expect(projectTitle(bare)).toBe('Project #2');
     expect(projectDescription(bare)).toBe('');
     expect(projectNotes(bare)).toBe('');
-  });
-});
-
-describe('taskDescription', () => {
-  it('reads a string description and ignores anything else', () => {
-    expect(taskDescription(makeEntry(1, { description: 'Do the thing' }))).toBe('Do the thing');
-    expect(taskDescription(makeEntry(2, { description: 42 }))).toBe('');
-    expect(taskDescription(makeEntry(3, {}))).toBe('');
   });
 });
 
@@ -103,5 +97,34 @@ describe('tasksForProject', () => {
     expect(tasksForProject(entries, 1).map((e) => e.id)).toEqual([2, 4]);
     expect(tasksForProject(entries, 2).map((e) => e.id)).toEqual([3]);
     expect(tasksForProject(entries, 3)).toEqual([]);
+  });
+});
+
+describe('liveProjectTasks', () => {
+  it('leaves out archived projects and tasks whose project is gone', () => {
+    const entries = [
+      makeEntry(1, { kind: 'project' }),
+      makeEntry(2, { kind: 'project', archived: true }, 'done'),
+      makeEntry(3, { kind: 'task', projectId: 1 }),
+      makeEntry(4, { kind: 'task', projectId: 2 }),
+      makeEntry(5, { kind: 'task', projectId: 99 }),
+    ];
+    expect(liveProjectTasks(entries).map((e) => e.id)).toEqual([3]);
+  });
+});
+
+describe('taskColumnId / payloadForColumn', () => {
+  it('reads the project or section a task sits in', () => {
+    expect(taskColumnId(makeEntry(1, { kind: 'task', projectId: 7 }))).toBe(7);
+    expect(taskColumnId(makeEntry(2, { sectionId: 8 }))).toBe(8);
+    expect(taskColumnId(makeEntry(3, {}))).toBeNull();
+  });
+
+  it('keeps the details but not the old column', () => {
+    const inProject = { title: 'A', priority: 'high', kind: 'task', projectId: 7 };
+    const inSection = { title: 'A', priority: 'high', sectionId: 8 };
+    expect(payloadForColumn(inProject, 8, false)).toEqual(inSection);
+    expect(payloadForColumn(inSection, 7, true)).toEqual(inProject);
+    expect(payloadForColumn(inSection, null, false)).toEqual({ title: 'A', priority: 'high' });
   });
 });

@@ -11,12 +11,12 @@ import {
   projectNotes,
   projectStartDate,
   projectStatus,
+  payloadForColumn,
   projectTitle,
   tasksForProject,
-  taskDescription,
   type ProjectStatus,
 } from '@/lib/projects';
-import { isTaskOverdue, taskDueDate, taskTitle } from '@/lib/tasks';
+import { compareBoardTasks, togglePatch } from '@/lib/tasks';
 import { useModulesContext } from '@/modules/ModulesContext';
 import { colors } from '@/theme/colors';
 import { getModuleAccentKey } from '@/theme/moduleAccent';
@@ -35,29 +35,18 @@ import {
   View,
   type LayoutChangeEvent,
 } from 'react-native';
+import { ColumnHeader, ColumnTasks } from '../tasks/TaskColumn';
+import { TaskModals, type TaskModal } from '../tasks/TaskModals';
 import { Button } from '../ui/Button';
-import { ConfirmDialog } from '../ui/ConfirmDialog';
-import { DueDateChip } from '../ui/DueDateChip';
-import { DueDatePicker } from '../ui/DueDatePicker';
 import { ErrorBanner } from '../ui/ErrorBanner';
 import { Modal } from '../ui/Modal';
 import { Spinner } from '../ui/Spinner';
 import { TextField } from '../ui/TextField';
-import { ProjectTaskEditForm, type ProjectTaskEditValues } from './ProjectTaskEditForm';
 
 const MODULE_NAME = 'Projects';
 const accentKey = getModuleAccentKey(MODULE_NAME);
 const accentClasses = moduleClassNames[accentKey];
 const ALL_ENTRIES_LIMIT = 1000;
-
-function compareByDueDate(a: Entry, b: Entry): number {
-  const dueA = taskDueDate(a);
-  const dueB = taskDueDate(b);
-  if (dueA && dueB) return dueA < dueB ? -1 : dueA > dueB ? 1 : 0;
-  if (dueA) return -1;
-  if (dueB) return 1;
-  return a.id - b.id;
-}
 
 interface ProjectDetailViewProps {
   projectId: number;
@@ -74,16 +63,12 @@ export function ProjectDetailView({ projectId }: ProjectDetailViewProps) {
   });
 
   const entry = entries.find((e) => e.id === projectId);
-  const tasks = tasksForProject(entries, projectId).sort(compareByDueDate);
+  const tasks = tasksForProject(entries, projectId).sort(compareBoardTasks);
 
   const [description, setDescription] = useState('');
   const [notes, setNotes] = useState('');
-  const [newTaskTitle, setNewTaskTitle] = useState('');
   const [pageError, setPageError] = useState<string | null>(null);
-  const [editingTask, setEditingTask] = useState<Entry | null>(null);
-  const [editTaskError, setEditTaskError] = useState<string | null>(null);
-  const [deleteTaskTarget, setDeleteTaskTarget] = useState<Entry | null>(null);
-  const [dueDateTarget, setDueDateTarget] = useState<Entry | null>(null);
+  const [taskModal, setTaskModal] = useState<TaskModal | null>(null);
   const [startPickerOpen, setStartPickerOpen] = useState(false);
   const [endPickerOpen, setEndPickerOpen] = useState(false);
 
@@ -200,60 +185,23 @@ export function ProjectDetailView({ projectId }: ProjectDetailViewProps) {
     }
   }
 
-  async function handleAddTask() {
-    if (!newTaskTitle.trim() || !entry) return;
+  async function runTaskAction(action: () => Promise<unknown>) {
     setPageError(null);
     try {
-      await create({ payload: { kind: 'task', projectId: entry.id, title: newTaskTitle.trim() } });
-      setNewTaskTitle('');
+      await action();
     } catch (err) {
       setPageError((err as Error).message ?? 'Something went wrong.');
     }
   }
 
-  async function handleToggleTask(task: Entry) {
-    setPageError(null);
-    try {
-      await update(task.id, { status: task.status === 'done' ? 'active' : 'done' });
-    } catch (err) {
-      setPageError((err as Error).message ?? 'Something went wrong.');
-    }
+  async function saveTask(task: Entry | null, payload: Record<string, unknown>) {
+    const next = payloadForColumn(payload, projectId, true);
+    if (task) await update(task.id, { payload: next });
+    else await create({ payload: next });
   }
 
-  async function handleUpdateTask(values: ProjectTaskEditValues) {
-    if (!editingTask) return;
-    setEditTaskError(null);
-    try {
-      await update(editingTask.id, {
-        payload: { ...editingTask.payload, dueDate: values.dueDate, description: values.description },
-      });
-      setEditingTask(null);
-    } catch (err) {
-      setEditTaskError((err as Error).message ?? 'Something went wrong.');
-    }
-  }
-
-  /** Straight from the row's date chip — there's no form around it to press Save on. */
-  async function handleSetDueDate(task: Entry, dueDate: string | null) {
-    setPageError(null);
-    try {
-      await update(task.id, { payload: { ...task.payload, dueDate } });
-    } catch (err) {
-      setPageError((err as Error).message ?? 'Something went wrong.');
-    }
-  }
-
-  async function handleDeleteTask() {
-    if (!deleteTaskTarget) return;
-    try {
-      await remove(deleteTaskTarget.id);
-      setDeleteTaskTarget(null);
-    } catch (err) {
-      setPageError((err as Error).message ?? 'Something went wrong.');
-    }
-  }
-
-  const showSpinner = modulesLoading || loading;
+  // Refetches after adding a task also raise `loading`; only the first is worth a spinner.
+  const showSpinner = modulesLoading || (loading && !entry);
 
   return (
     <SafeAreaScreen>
@@ -381,82 +329,15 @@ export function ProjectDetailView({ projectId }: ProjectDetailViewProps) {
               />
             </View>
 
-            <View className="gap-2" onLayout={rememberOffset('todos')}>
-              <Text className="text-sm font-medium text-ink-muted">To-dos</Text>
-              <View className="flex-row items-end gap-2">
-                <View className="flex-1">
-                  <TextField
-                    label=""
-                    placeholder="Add a task…"
-                    value={newTaskTitle}
-                    onChangeText={setNewTaskTitle}
-                    onFocus={() => handleFieldFocus('todos')}
-                    onSubmitEditing={handleAddTask}
-                    returnKeyType="done"
-                  />
-                </View>
-                <Button accent={accentKey} onPress={handleAddTask} disabled={!newTaskTitle.trim()}>
-                  Add
-                </Button>
-              </View>
-
-              {tasks.length === 0 ? (
-                <Text className="text-xs text-ink-faint">No tasks yet.</Text>
-              ) : (
-                <View className="gap-2">
-                  {tasks.map((task) => {
-                    const dueDate = taskDueDate(task);
-                    const desc = taskDescription(task);
-                    return (
-                      <View
-                        key={task.id}
-                        className="flex-row items-center justify-between rounded-md border border-border bg-surface p-3">
-                        <View className="flex-1 flex-row items-center gap-3">
-                          <Pressable
-                            onPress={() => handleToggleTask(task)}
-                            hitSlop={8}
-                            className={`h-5 w-5 items-center justify-center rounded border ${
-                              task.status === 'done'
-                                ? `${accentClasses.borderStrong} ${accentClasses.bgStrong}`
-                                : 'border-border bg-surface'
-                            }`}>
-                            {task.status === 'done' && <Text className="text-xs text-on-accent">✓</Text>}
-                          </Pressable>
-                          {/* The date chip is its own target, so it sits beside the title's
-                              press area rather than nested inside it. */}
-                          <View className="flex-1 gap-1">
-                            <Pressable onPress={() => setEditingTask(task)}>
-                              <Text
-                                className={`text-sm ${
-                                  task.status === 'done' ? 'text-ink-faint line-through' : 'text-ink'
-                                }`}>
-                                {taskTitle(task)}
-                              </Text>
-                            </Pressable>
-                            <View className="gap-1">
-                              <DueDateChip
-                                dueDate={dueDate}
-                                overdue={isTaskOverdue(task)}
-                                onPress={() => setDueDateTarget(task)}
-                              />
-                              {desc !== '' && (
-                                <Pressable onPress={() => setEditingTask(task)}>
-                                  <Text className="text-xs text-ink-faint" numberOfLines={1}>
-                                    {desc}
-                                  </Text>
-                                </Pressable>
-                              )}
-                            </View>
-                          </View>
-                        </View>
-                        <Pressable onPress={() => setDeleteTaskTarget(task)} hitSlop={8}>
-                          <Text className="text-xs text-danger">Delete</Text>
-                        </Pressable>
-                      </View>
-                    );
-                  })}
-                </View>
-              )}
+            <View>
+              <ColumnHeader name="To-dos" tasks={tasks} />
+              <ColumnTasks
+                tasks={tasks}
+                onAdd={() => setTaskModal({ type: 'add', columnId: projectId, dueDate: null })}
+                onToggle={(task) => runTaskAction(() => update(task.id, togglePatch(task)))}
+                onOpen={(task) => setTaskModal({ type: 'detail', task })}
+                onMenu={(task) => setTaskModal({ type: 'task-menu', task })}
+              />
             </View>
           </ScrollView>
         </KeyboardAvoidingView>
@@ -498,34 +379,14 @@ export function ProjectDetailView({ projectId }: ProjectDetailViewProps) {
         </Modal>
       )}
 
-      {editingTask && (
-        <Modal title={taskTitle(editingTask)} onClose={() => setEditingTask(null)}>
-          <ProjectTaskEditForm
-            entry={editingTask}
-            onSubmit={handleUpdateTask}
-            onCancel={() => setEditingTask(null)}
-            submitError={editTaskError}
-            accent={accentKey}
-          />
-        </Modal>
-      )}
-
-      {dueDateTarget && (
-        <DueDatePicker
-          value={taskDueDate(dueDateTarget)}
-          onSelect={(next) => handleSetDueDate(dueDateTarget, next)}
-          onClose={() => setDueDateTarget(null)}
-          accent={accentKey}
-        />
-      )}
-
-      {deleteTaskTarget && (
-        <ConfirmDialog
-          title="Delete task"
-          message={`Delete "${taskTitle(deleteTaskTarget)}"?`}
-          confirmLabel="Delete"
-          onConfirm={handleDeleteTask}
-          onCancel={() => setDeleteTaskTarget(null)}
+      {taskModal && entry && (
+        <TaskModals
+          modal={taskModal}
+          columns={[{ id: projectId, name: projectTitle(entry) }]}
+          onSave={saveTask}
+          onRemove={(task) => remove(task.id)}
+          run={runTaskAction}
+          onChange={setTaskModal}
         />
       )}
     </SafeAreaScreen>
